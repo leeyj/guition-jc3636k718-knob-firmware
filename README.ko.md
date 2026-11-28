@@ -1,0 +1,121 @@
+# waveshare-knob-s3-firmware
+
+[English](README.md) | **한국어**
+
+**Waveshare ESP32-S3-Knob-Touch-LCD-1.8**(1.8인치 원형 360×360 LCD, 노브, 터치, 진동, 하단 LED 링)용
+Arduino 펌웨어입니다. 책상 위 USB 노브로 씁니다. PC 음량, 마우스 휠 스크롤, 타이머가 있고,
+가만히 두면 고양이가 나옵니다.
+
+<img src="docs/cat_face.png" width="240" alt="대기 화면 고양이">
+
+> **만든 이유:** 제 보드는 **핀이 공개 회로도와 Waveshare 예제와 거의 다 다릅니다.** 그래서 예제를 구우면 화면이 까맣습니다.
+> 아래 핀 표는 실기기에서 확인한 값입니다. 판(revision)마다 다를 수 있으니 [내 보드 확인](#내-보드-확인)부터 해 보세요.
+
+## 핀 (실기기 확인)
+
+| 신호 | 회로도·예제 | **이 보드** |
+|---|---|---|
+| LCD QSPI CLK | 13 | **11** |
+| LCD D0 / D1 / D2 / D3 | 15 / 16 / 17 / 18 | **13 / 14 / 15 / 16** |
+| LCD CS | 14 | **12** |
+| LCD RST | 21 | **17** |
+| 백라이트 (PWM) | 47 | **21** |
+| I2C SDA / SCL | 11 / 12 | **9 / 10** |
+| 터치 INT / RST (CST816, 0x15) | 9 / 10 | **7 / 8** |
+| 노브 | 인코더 A/B 8 / 7 | **GPIO 1 = 시계 방향, GPIO 2 = 반시계** (아래 설명) |
+| 하단 LED 링 | 회로도에 없음 | **GPIO 0, WS2812 12개, 색 순서 GRB** |
+| 진동 | DRV2605, 예제는 ERM·라이브러리 1 | **DRV2605L (0x5A), LRA 모드, 라이브러리 6** |
+
+시간을 많이 잡아먹은 것들:
+
+- **LCD** 는 QSPI 로 붙은 ST77916 입니다. 여기서는 Espressif `esp_lcd_sh8601` QSPI 드라이버에 Waveshare 예제의
+  ST77916 초기화 표를 넣어 씁니다. 그리는 영역은 짝수에서 시작해 홀수에서 끝나야 합니다 (rounder 콜백).
+- **노브는 사분 위상 인코더가 아닙니다.** 방향별 스위치 두 개라서, 한 칸 돌리면 *한쪽* 핀에만 Low 펄스가 한 번 옵니다.
+  천천히 한 칸이면 45~255ms, 살짝 건드리면 12~33ms 입니다. 첫 칸에서는 짧은 펄스를 버리세요.
+- **GPIO 0 (LED 링)은 부트 스트래핑 핀입니다.** 깊은 잠 동안 펌웨어가 High 로 붙잡아 둡니다.
+- **진동은 LRA 모드, 라이브러리 6** 이 훨씬 좋습니다 (한 칸 = 효과 7 "Soft Bump").
+- **VBUS 를 감지하지 않습니다.** USB 선을 뽑아도 버스 SUSPEND 만 오고 스택은 계속 "연결됨"이라고 합니다.
+  SUSPEND 를 뽑힘으로 보세요.
+- 패널을 초기화하기 전에 USB CDC 포트를 최대 4초 기다립니다. 이 기다림을 뺀 빌드는 화면이 안 나왔습니다.
+- 보드에 두 번째 칩(ESP32-U4WDH)이 있습니다. 이 펌웨어는 건드리지 않습니다.
+
+## 내 보드 확인
+
+구운 뒤 시리얼 포트(115200, **DTR·RTS 둘 다 켜고**)에서 이 줄을 보세요.
+
+```
+[i2c] DRV2605 ok, CST816 ok
+```
+
+둘 다 `MISSING` 이면 I2C 가 SDA 9 / SCL 10 에 없는 것이고, 다른 판(공개 회로도와 같은 판 등)입니다. 그럴 땐 회로도 핀을 쓰세요.
+
+## 기능
+
+| 모드 | 돌리기 | 탭 | 그 밖 |
+|---|---|---|---|
+| **PC volume** | 음량 올리기·내리기 (한 칸 = 키 한 번) | 재생/멈춤 | 스피커 아이콘 = 음소거 |
+| **Scroll** | 마우스 휠, 고해상도 + 가속 | 세로 ↔ 가로 | 가로 = AC Pan (엑셀 넓은 시트 등) |
+| **Timer** | 분 맞추기 (0~60) | 시작 / 멈춤 | LED 링 = 남은 시간, 끝나면 진동 |
+
+- 화면 길게 누르기 → 모드 목록 (돌리거나 쓸어서 고르고 탭). 마지막 모드는 기억합니다.
+- 하단 LED 링은 평소 모드 색으로 어둡게 켜 있다가 돌릴 때 밝아집니다.
+- 5분 동안 안 만지면 고양이가 나옵니다 (깜빡이고 가끔 옆을 봄). 첫 터치·돌리기는 화면만 깨웁니다.
+- **배터리로 쓸 때** (PC 가 USB 를 안 잡고 있을 때): 30초 뒤 어둡게, 3분 뒤 깊은 잠, 노브나 터치로 깨어납니다.
+  지난번 배터리로 버틴 시간이 아래에 보입니다 (`bat 5h12m`).
+- 숫자 조정(칸 크기, 가속, 진동 효과, 색, 시간)은 모두 `knob/modes.h` 에 있습니다.
+
+안전 선택: Wi-Fi·블루투스·OTA·열린 포트 없음, **HID 키보드 없음** (마우스는 휠 값만 보냄).
+뭔가 잘못돼도 음량과 스크롤만 바꿀 수 있습니다.
+
+## 빌드
+
+Arduino ESP32 코어 **3.3.x** (3.3.10 에서 확인), LVGL **9.2.2**.
+
+1. LVGL 9.2.2 를 설치하고 (라이브러리 매니저), `lvgl_config/lv_conf.h` 를 `lvgl` 라이브러리 폴더 **옆에**
+   복사합니다 (`.../libraries/lv_conf.h`). 기본 템플릿에서 두 줄만 바꾼 파일입니다.
+2. 아래 보드 옵션으로 컴파일합니다 (Arduino IDE: *ESP32S3 Dev Module*, USB CDC On Boot = Enabled,
+   USB Mode = USB-OTG (TinyUSB), Flash Size = 16MB, Partition Scheme = Custom, PSRAM = OPI).
+
+```
+arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default,UploadMode=cdc,FlashMode=qio,FlashSize=16M,PartitionScheme=custom,PSRAM=opi --output-dir knob/build knob
+```
+
+`knob/partitions.csv` 는 자동으로 쓰입니다 (6MB 앱 하나, OTA 없음).
+
+## 굽기
+
+**기본 펌웨어부터 백업하세요.** 다른 곳에서는 구할 수 없습니다.
+
+1. **BOOT** 를 누른 채 리셋(또는 전원) → ROM 시리얼 포트(USB-Serial/JTAG)가 생깁니다.
+2. `esptool --port COMx read-flash 0 0x1000000 stock_16MB.bin`
+
+기본 펌웨어 위에 처음 굽기 (다운로드 모드 그대로):
+
+```
+powershell -File tools\flash.ps1 -RomPort COMx -First
+```
+
+그 다음부터는 버튼이 필요 없습니다. 스크립트가 1200bps 신호로 돌고 있는 펌웨어를 다운로드 모드로 보냅니다.
+
+```
+powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
+```
+
+`-Mac` (`esptool read-mac` 으로 확인)을 주면 ESP32 보드가 여러 개 꽂혀 있어도 엉뚱한 보드에 굽지 않습니다.
+이 USB 구성에서는 `arduino-cli upload` 가 안 됩니다. 스크립트나 esptool 을 직접 쓰세요
+(`write-flash 0x0 knob.ino.bootloader.bin 0x8000 knob.ino.partitions.bin 0x10000 knob.ino.bin`).
+
+기본 펌웨어로 되돌리기: 다운로드 모드에서 `esptool --port COMx write-flash 0 stock_16MB.bin`.
+
+## 고양이
+
+`tools/face/cat.html` 이 그림 원본(SVG)입니다. `python tools/face/make_face.py` 가 헤드리스 Chrome 으로 그려서
+`knob/face_cat.c` (360×360 RGB565)를 만듭니다. 눈은 깜빡이도록 펌웨어가 그립니다 (`knob.ino` 의 `cat_eye`).
+마음대로 내 고양이로 바꿔 보세요.
+
+## 라이선스
+
+MIT — `LICENSE` 참고. 함께 들어 있는 몇 파일은 원래 라이선스를 따릅니다
+(Espressif 드라이버 Apache-2.0, 글꼴 OFL 1.1, Waveshare 초기화 표) — `THIRD_PARTY_NOTICES.md` 참고.
+
+Waveshare 와 관계없는 개인 프로젝트입니다. 판마다 하드웨어가 다를 수 있으니 직접 확인하고 쓰세요.

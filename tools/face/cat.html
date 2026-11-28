@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- The idle cat face (head, ears, whiskers, blush, nose, mouth) on a black disc.
+     The eyes are NOT here - the firmware draws them so they can blink and look around
+     (knob.ino: CAT_EYE_* use the same 466 px coordinates: eyes at x 183 / 283, y 222, radius 16 x 21).
+     Open it in a browser to preview, or let make_face.py render it:
+       ?s=360        output size in px (drawing is designed on a 466 px canvas and scaled)
+       ?eyes=1       also draw the eyes (preview only - do not use for the firmware image)
+     Colours: ivory outline + flat dark head, chosen for the LCD (its black glows grey, so no gradient). -->
+<meta charset="utf-8">
+<style>html,body{margin:0;background:transparent}svg{display:block}</style>
+<body>
+<script>
+const P = new URLSearchParams(location.search);
+const S = +(P.get("s") || 360);
+const EYES = P.get("eyes") === "1";
+const SAND = "#efe3c8", EYE = "#fff4dc", PINK = "#ff9fb4", HEAD = "#2c251a";
+const defs = `<defs>
+  <radialGradient id="bl"><stop offset="0" stop-color="${PINK}" stop-opacity=".55"/><stop offset="1" stop-color="${PINK}" stop-opacity="0"/></radialGradient>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>`;
+const head = "M100 252 C100 168 156 116 233 116 C310 116 366 168 366 252 C366 306 310 326 233 326 C156 326 100 306 100 252 Z";
+const earL = "M118 196 C108 146 112 102 128 86 C138 76 152 80 168 92 C180 101 192 112 202 124";
+const earR = "M348 196 C358 146 354 102 338 86 C328 76 314 80 298 92 C286 101 274 112 264 124";
+const inL = "M136 158 C132 132 135 110 143 103 C150 98 162 106 174 118";
+const inR = "M330 158 C334 132 331 110 323 103 C316 98 304 106 292 118";
+const eye = (x) => `<ellipse cx="${x}" cy="222" rx="16" ry="21" fill="${EYE}" filter="url(#glow)"/>
+  <circle cx="${x + 5}" cy="214" r="5.5" fill="#fff"/><circle cx="${x - 5}" cy="229" r="2.4" fill="#fff" opacity=".7"/>`;
+const body = `<circle cx="233" cy="233" r="233" fill="#000"/>
+  <path d="${earL} L160 170 Z" fill="${HEAD}" stroke="${SAND}" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="${inL}" fill="none" stroke="${PINK}" stroke-width="6" stroke-linecap="round" opacity=".85"/>
+  <path d="${earR} L306 170 Z" fill="${HEAD}" stroke="${SAND}" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="${inR}" fill="none" stroke="${PINK}" stroke-width="6" stroke-linecap="round" opacity=".85"/>
+  <path d="${head}" fill="${HEAD}" stroke="${SAND}" stroke-width="4"/>
+  <g stroke="${SAND}" stroke-width="3" stroke-linecap="round" opacity=".55" fill="none">
+    <path d="M126 246 Q100 240 76 242"/><path d="M128 262 Q102 264 80 272"/>
+    <path d="M340 246 Q366 240 390 242"/><path d="M338 262 Q364 264 386 272"/></g>
+  <ellipse cx="150" cy="262" rx="20" ry="12" fill="url(#bl)"/><ellipse cx="316" cy="262" rx="20" ry="12" fill="url(#bl)"/>
+  <path d="M224 252 Q233 246 242 252 Q241 259 233 263 Q225 259 224 252 Z" fill="${PINK}"/>
+  <g fill="none" stroke="${SAND}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M233 263 Q229 273 218 279"/><path d="M233 263 Q237 273 248 279"/></g>
+  ${EYES ? eye(183) + eye(283) : ""}`;
+document.body.innerHTML = `<svg width="${S}" height="${S}" viewBox="0 0 466 466">${defs}${body}</svg>`;
+</script>
+</body>
