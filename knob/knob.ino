@@ -16,15 +16,21 @@
  * Pins: this board revision does NOT match the public schematic / Waveshare demo pins.
  *   The values below were verified on real hardware - see README "Pins". Check your board first.
  *
+ * Optional Wi-Fi (KNOB_WIFI 1, off by default): adds an "HTTP" mode - turn / tap send an HTTP POST to the URL
+ *   in secrets.h (copy secrets.example.h), e.g. a Home Assistant webhook. Outgoing connections only.
+ *
  * Safety choices (keep them if you fork):
- *   - No Wi-Fi, no OTA, no listening ports, no Bluetooth. Firmware is flashed over USB only
+ *   - No OTA, no listening ports, no Bluetooth. Firmware is flashed over USB only.
+ *     Wi-Fi is compiled in only with KNOB_WIFI 1, and then only makes outgoing requests
+ *   - Data from the network never produces USB input (the HTTP task only updates on-screen values)
  *   - No HID keyboard. The mouse only sends wheel / pan (x, y and buttons are always 0)
  *   - The second chip on the board (ESP32-U4WDH) is not touched
  *
  * Build: see README (arduino-cli, ESP32 core 3.x, LVGL 9.2)
  */
 
-#define FW_VERSION "1.0.0"
+#define FW_VERSION "1.1.0"
+#define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
 #include <Wire.h>
@@ -45,6 +51,11 @@
 #include "USBHID.h"
 #include <Preferences.h>
 #include "modes.h"
+#if KNOB_WIFI
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include "secrets.h"            // WIFI_SSID, WIFI_PASSWORD, HTTP_URL (+ optional HTTP_AUTH_HEADER / HTTP_AUTH_VALUE)
+#endif
 
 #define LCD_W 360
 #define LCD_H 360
@@ -347,6 +358,59 @@ static bool hid_send(uint16_t key, int times = 1) {
   return true;
 }
 
+// ---------- HTTP mode (KNOB_WIFI) ----------
+// Rule: data from the network never creates USB input. This task only touches http_* values, never HID.
+// Detents pile up in http_pending; the task sends one request at a time (detents turned meanwhile go in the next)
+#if KNOB_WIFI
+static portMUX_TYPE http_mux = portMUX_INITIALIZER_UNLOCKED;
+static int32_t http_pending = 0;
+static bool http_tap_req = false;
+static volatile uint32_t http_seq = 0;         // +1 per finished request
+static volatile int http_code = 0;             // last HTTP status (<= 0 = connection error)
+static volatile int http_value = INT32_MIN;    // "value" from the last reply, if any
+
+static bool http_post(const String &body) {
+  if (WiFi.status() != WL_CONNECTED) { http_code = -1; return false; }
+  HTTPClient http;
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setConnectTimeout(1500);
+  if (!http.begin(HTTP_URL)) { http_code = -1; return false; }
+  http.addHeader("Content-Type", "application/json");
+#ifdef HTTP_AUTH_HEADER
+  http.addHeader(HTTP_AUTH_HEADER, HTTP_AUTH_VALUE);
+#endif
+  int code = http.POST(body);
+  if (code >= 200 && code < 300) {
+    String r = http.getString();
+    int i = r.indexOf("\"value\"");
+    if (i >= 0) http_value = r.substring(r.indexOf(':', i) + 1).toInt();
+  }
+  http.end();
+  http_code = code;
+  Serial.printf("[http] %s -> %d\n", body.c_str(), code);
+  return code >= 200 && code < 300;
+}
+
+static void http_task(void *) {
+  for (;;) {
+    int32_t d;
+    bool tap;
+    portENTER_CRITICAL(&http_mux);
+    d = http_pending; http_pending = 0;
+    tap = http_tap_req; http_tap_req = false;
+    portEXIT_CRITICAL(&http_mux);
+    if (tap) { http_post("{\"event\":\"tap\"}"); http_seq++; }
+    if (d) {
+      if (d > HTTP_DELTA_MAX) d = HTTP_DELTA_MAX;
+      if (d < -HTTP_DELTA_MAX) d = -HTTP_DELTA_MAX;
+      http_post("{\"event\":\"turn\",\"delta\":" + String(d) + "}");
+      http_seq++;
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+#endif
+
 // Acceleration: detents within ACCEL_WINDOW_MS -> detents/s -> factor. Slow = 1x
 static float accel_factor(int n) {
   static uint32_t t_ring[16];
@@ -396,6 +460,7 @@ static bool led_prev_ok = false;
 static uint32_t mode_color(int m) {
   if (MODES[m].kind == MODE_PC_VOLUME) return RING_PC_FLASH;
   if (MODES[m].kind == MODE_TIMER) return RING_TIMER_FLASH;
+  if (MODES[m].kind == MODE_HTTP) return RING_HTTP_FLASH;
   return scroll_h ? RING_SCROLL_H_FLASH : RING_SCROLL_V_FLASH;
 }
 
@@ -482,15 +547,28 @@ static void ring_flash(int dir) {        // +1 clockwise (right half), -1 counte
 // Show the current mode: name at the top, centre icon, ring colours, mute button
 static void apply_mode() {
   ModeKind kind = MODES[cur_mode].kind;
-  bool pc = kind == MODE_PC_VOLUME, timer = kind == MODE_TIMER;
-  uint32_t mc = pc ? RING_PC_MAIN  : timer ? RING_TIMER_MAIN  : scroll_h ? RING_SCROLL_H_MAIN  : RING_SCROLL_V_MAIN;
-  uint32_t fc = pc ? RING_PC_FLASH : timer ? RING_TIMER_FLASH : scroll_h ? RING_SCROLL_H_FLASH : RING_SCROLL_V_FLASH;
+  bool pc = kind == MODE_PC_VOLUME, timer = kind == MODE_TIMER, net = kind == MODE_HTTP;
+  uint32_t mc = pc ? RING_PC_MAIN  : timer ? RING_TIMER_MAIN  : net ? RING_HTTP_MAIN  : scroll_h ? RING_SCROLL_H_MAIN  : RING_SCROLL_V_MAIN;
+  uint32_t fc = pc ? RING_PC_FLASH : timer ? RING_TIMER_FLASH : net ? RING_HTTP_FLASH : scroll_h ? RING_SCROLL_H_FLASH : RING_SCROLL_V_FLASH;
   lv_obj_set_style_arc_color(arc, lv_color_hex(mc), LV_PART_MAIN);
   lv_obj_set_style_arc_color(arc, lv_color_hex(fc), LV_PART_INDICATOR);
 
   const char *axis = scroll_h ? LV_SYMBOL_LEFT LV_SYMBOL_RIGHT : LV_SYMBOL_UP LV_SYMBOL_DOWN;
   bool live;                                  // white = will be sent, grey = cannot send
-  if (timer) {
+  if (net) {
+#if KNOB_WIFI
+    bool wifi = WiFi.status() == WL_CONNECTED;
+    int code = http_code, v = http_value;
+    live = wifi && code >= 0 && !(code > 0 && (code < 200 || code >= 300));
+    if (!wifi)                        lv_label_set_text_fmt(target, "%s (Wi-Fi off)", MODES[cur_mode].name);
+    else if (code < 0)                lv_label_set_text_fmt(target, "%s (no server)", MODES[cur_mode].name);
+    else if (code && (code < 200 || code >= 300)) lv_label_set_text_fmt(target, "%s (HTTP %d)", MODES[cur_mode].name, code);
+    else if (v != INT32_MIN)          lv_label_set_text_fmt(target, "%s  %d", MODES[cur_mode].name, v);
+    else                              lv_label_set_text(target, MODES[cur_mode].name);
+#else
+    live = false;
+#endif
+  } else if (timer) {
     live = true;
     lv_label_set_text_fmt(target, "%s%s", MODES[cur_mode].name,
                           timer_st == T_PAUSE ? " (paused)" : timer_st == T_DONE ? " (done)" : "");
@@ -504,7 +582,7 @@ static void apply_mode() {
   // Timer mode shows the remaining time instead of an icon (timer_show refreshes it)
   if (timer) { lv_obj_add_flag(icon, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(tlabel, LV_OBJ_FLAG_HIDDEN); }
   else       { lv_obj_remove_flag(icon, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(tlabel, LV_OBJ_FLAG_HIDDEN); }
-  lv_label_set_text(icon, pc ? LV_SYMBOL_VOLUME_MAX : axis);
+  lv_label_set_text(icon, pc ? LV_SYMBOL_VOLUME_MAX : net ? LV_SYMBOL_WIFI : axis);
   lv_obj_set_style_text_color(icon, lv_color_hex(pc ? 0xFFFFFF : fc), 0);
   lv_obj_update_layout(icon);
   lv_obj_set_style_transform_pivot_x(icon, lv_obj_get_width(icon) / 2, 0);
@@ -697,6 +775,12 @@ static void tap_cb(lv_event_t *e) {
   } else if (MODES[cur_mode].kind == MODE_PC_VOLUME) {
     bool ok = hid_send(CONSUMER_CONTROL_PLAY_PAUSE);
     Serial.printf("[hid] play/pause %s\n", ok ? "sent" : "no usb");
+  } else if (MODES[cur_mode].kind == MODE_HTTP) {
+#if KNOB_WIFI
+    portENTER_CRITICAL(&http_mux);
+    http_tap_req = true;                     // sent by http_task
+    portEXIT_CRITICAL(&http_mux);
+#endif
   } else {
     scroll_h = !scroll_h;
     save_mode();
@@ -895,6 +979,10 @@ static void deep_sleep_now() {
   }
   led_fill(0); led_prev_ok = false; led_push(); delay(2);
   if (drv_ok) i2c_write(DRV_ADDR, 0x01, 0x40);                                 // DRV2605 standby
+#if KNOB_WIFI
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
+#endif
   if (led_ok) rmtDeinit(LED_PIN);
   ledcDetach(LCD_BL);
   for (auto &h : HOLD_PINS) {
@@ -934,6 +1022,25 @@ static void power_loop() {
     ledcWrite(LCD_BL, dimmed ? BL_DIM_LEVEL : BL_LEVEL);
     Serial.printf("[sleep] %s\n", dimmed ? "dim" : "bright");
   }
+
+#if KNOB_WIFI
+  // Wi-Fi: on battery, give up after WIFI_GIVEUP_MS without a connection (stop searching when away); retry when the PC is back
+  static uint32_t wifi_ok_t = 0;
+  static bool wifi_off = false;
+  if (WiFi.status() == WL_CONNECTED) wifi_ok_t = now;
+  if (batt && !wifi_off && now - wifi_ok_t > WIFI_GIVEUP_MS && now > WIFI_GIVEUP_MS) {
+    wifi_off = true;
+    WiFi.disconnect(true, false);
+    WiFi.mode(WIFI_OFF);
+    Serial.println("[wifi] give up (battery) -> off");
+  } else if (wifi_off && usb_ok_now) {
+    wifi_off = false;
+    wifi_ok_t = now;
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    Serial.println("[wifi] PC mounted -> retry");
+  }
+#endif
 
   // deep sleep (not while the timer runs or rings; if a wake pin is already low, try again later)
   bool force = false;
@@ -1072,6 +1179,13 @@ void setup() {
 
   led_ok = rmtInit(LED_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000);
   Serial.printf("[led] rmt %s\n", led_ok ? "ok" : "FAILED");
+
+#if KNOB_WIFI
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname("knob");
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  xTaskCreatePinnedToCore(http_task, "http", 6144, NULL, 1, NULL, 0);   // outgoing HTTP only, nothing listens
+#endif
 }
 
 void loop() {
@@ -1101,18 +1215,48 @@ void loop() {
       timer_turn(dir * n);                     // LEDs show remaining time instead of a flash
       Serial.printf("[knob] %+ld timer %d min\n", (long)steps, timer_set_min);
     } else {
-      bool ok;
+      bool ok = true;
       ModeKind kind = MODES[cur_mode].kind;
       if (kind == MODE_PC_VOLUME)
         ok = hid_send(dir > 0 ? CONSUMER_CONTROL_VOLUME_INCREMENT : CONSUMER_CONTROL_VOLUME_DECREMENT, n * VOL_KEYS_PER_STEP);
-      else
+      else if (kind == MODE_HTTP) {
+#if KNOB_WIFI
+        portENTER_CRITICAL(&http_mux);
+        http_pending += dir * n * HTTP_DELTA_PER_STEP;   // sent by http_task
+        portEXIT_CRITICAL(&http_mux);
+#endif
+      } else
         ok = scroll_send(dir * n);
       ring_flash(dir);
-      haptic_fx(kind == MODE_PC_VOLUME ? HAP_VOLUME : HAP_SCROLL);
+      haptic_fx(kind == MODE_SCROLL ? HAP_SCROLL : HAP_VOLUME);
       Serial.printf("[knob] %+ld %s %s\n", (long)steps,
-                    kind == MODE_PC_VOLUME ? "vol" : scroll_h ? "panH" : "wheelV", ok ? "sent" : "no usb");
+                    kind == MODE_PC_VOLUME ? "vol" : kind == MODE_HTTP ? "http" : scroll_h ? "panH" : "wheelV",
+                    ok ? "sent" : "no usb");
     }
   }
+
+#if KNOB_WIFI
+  // HTTP result -> mode label; Wi-Fi state -> info line (once a second)
+  static uint32_t seen_http = 0;
+  if (http_seq != seen_http) { seen_http = http_seq; apply_mode(); }
+  static uint32_t last_wifi = 0;
+  static wl_status_t last_st = WL_IDLE_STATUS;
+  if (millis() - last_wifi > 1000) {
+    last_wifi = millis();
+    wl_status_t st = WiFi.status();
+    if (st != last_st) {
+      last_st = st;
+      apply_mode();
+      if (st == WL_CONNECTED) {
+        lv_label_set_text_fmt(info, FW_VERSION "  %s%s", WiFi.localIP().toString().c_str(), batt_note);
+        Serial.printf("[wifi] %s rssi %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+      } else {
+        lv_label_set_text_fmt(info, FW_VERSION "  Wi-Fi %s%s", WiFi.getMode() == WIFI_OFF ? "off" : "...", batt_note);
+        Serial.printf("[wifi] status %d\n", (int)st);
+      }
+    }
+  }
+#endif
 
   // high-resolution wheel: did the host enable the Resolution Multiplier? (Windows does on enumeration)
   static int last_feat = -1;

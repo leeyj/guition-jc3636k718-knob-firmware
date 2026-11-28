@@ -66,8 +66,23 @@ Flash, open the serial port (115200, **DTR and RTS on**) and look for:
   The last battery run time is shown at the bottom (`bat 5h12m`).
 - Tuning numbers (detent size, acceleration, haptic effects, colours, timeouts) are all in `knob/modes.h`.
 
-Safety choices: no Wi-Fi, no Bluetooth, no OTA, no listening ports, **no HID keyboard** (the mouse only sends wheel
-values). It can only change volume and scroll, even if something goes wrong.
+Safety choices: Wi-Fi off by default, no Bluetooth, no OTA, no listening ports, **no HID keyboard** (the mouse only
+sends wheel values). It can only change volume and scroll, even if something goes wrong.
+
+### Optional: Wi-Fi + HTTP mode (e.g. Home Assistant)
+
+Off by default. To turn it on:
+
+1. Copy `knob/secrets.example.h` to `knob/secrets.h` and fill in Wi-Fi and `HTTP_URL`. **`secrets.h` is git-ignored — never commit it.**
+2. In `knob/knob.ino` set `#define KNOB_WIFI 1` and build.
+
+A fourth mode **HTTP** appears. Turning sends `POST HTTP_URL` with `{"event":"turn","delta":-3}`, tapping sends
+`{"event":"tap"}` (detents turned while a request is in flight are added together). If the reply is JSON with
+`"value": 42`, the number is shown on screen — e.g. reply with the current light level.
+Works with a Home Assistant [webhook trigger](https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger).
+
+Still outgoing-only: nothing listens on the device, and replies never turn into USB input.
+On battery, Wi-Fi gives up after 20 s without a connection and retries when the PC is back.
 
 ## Build
 

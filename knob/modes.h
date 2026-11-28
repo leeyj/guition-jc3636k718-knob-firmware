@@ -9,11 +9,15 @@
  */
 #pragma once
 #include <stdint.h>
+#ifndef KNOB_WIFI
+#define KNOB_WIFI 0             // set in knob.ino
+#endif
 
 enum ModeKind : uint8_t {
   MODE_PC_VOLUME = 0,   // turn = volume keys (1 key per detent, 2% on Windows), tap = play/pause, speaker icon = mute
   MODE_SCROLL    = 1,   // turn = mouse wheel (vertical or horizontal), tap = switch axis
   MODE_TIMER     = 2,   // turn = set minutes (while stopped), tap = start/pause. LED ring = remaining time
+  MODE_HTTP      = 3,   // KNOB_WIFI only: turn / tap = HTTP POST to HTTP_URL (secrets.h). No USB input is sent
 };
 
 struct ModeDef {
@@ -26,6 +30,9 @@ static const ModeDef MODES[] = {
   {"PC volume", MODE_PC_VOLUME},
   {"Scroll",    MODE_SCROLL},
   {"Timer",     MODE_TIMER},
+#if KNOB_WIFI
+  {"HTTP",      MODE_HTTP},
+#endif
 };
 static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 
@@ -67,6 +74,15 @@ static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 #define RING_SCROLL_H_FLASH 0xD9A23A
 #define RING_TIMER_MAIN     0x2A1A3C    // dark purple
 #define RING_TIMER_FLASH    0xB48CF0    // lavender (also the LED colour for remaining time)
+#define RING_HTTP_MAIN      0x141E3A    // dark navy
+#define RING_HTTP_FLASH     0x6F8FE8
+
+// HTTP mode (KNOB_WIFI 1): detents are summed while a request is in flight and sent together.
+// Body: {"event":"turn","delta":-3} or {"event":"tap"}. If the reply JSON has "value": <int>, it is shown
+#define HTTP_DELTA_PER_STEP 1
+#define HTTP_DELTA_MAX      50          // clamp per request
+#define HTTP_TIMEOUT_MS     2000
+#define WIFI_GIVEUP_MS      (20UL * 1000)   // on battery: give up Wi-Fi after this long without a connection
 
 // Timer: 1 detent = 1 minute, max 60, one LED = 5 minutes.
 // When done: 3 buzzes + blinking LEDs; tap or TIMER_RING_MS stops it

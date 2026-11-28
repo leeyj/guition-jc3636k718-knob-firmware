@@ -64,8 +64,22 @@ Arduino 펌웨어입니다. 책상 위 USB 노브로 씁니다. PC 음량, 마�
   지난번 배터리로 버틴 시간이 아래에 보입니다 (`bat 5h12m`).
 - 숫자 조정(칸 크기, 가속, 진동 효과, 색, 시간)은 모두 `knob/modes.h` 에 있습니다.
 
-안전 선택: Wi-Fi·블루투스·OTA·열린 포트 없음, **HID 키보드 없음** (마우스는 휠 값만 보냄).
+안전 선택: Wi-Fi 는 기본 꺼짐, 블루투스·OTA·열린 포트 없음, **HID 키보드 없음** (마우스는 휠 값만 보냄).
 뭔가 잘못돼도 음량과 스크롤만 바꿀 수 있습니다.
+
+### 선택: Wi-Fi + HTTP 모드 (홈 어시스턴트 등)
+
+기본은 꺼져 있습니다. 켜려면:
+
+1. `knob/secrets.example.h` 를 `knob/secrets.h` 로 복사하고 Wi-Fi 와 `HTTP_URL` 을 채웁니다. **`secrets.h` 는 git 에서 제외돼 있습니다. 절대 커밋하지 마세요.**
+2. `knob/knob.ino` 에서 `#define KNOB_WIFI 1` 로 바꾸고 빌드합니다.
+
+네 번째 모드 **HTTP** 가 생깁니다. 돌리면 `HTTP_URL` 로 `{"event":"turn","delta":-3}`, 탭하면 `{"event":"tap"}` 을
+POST 합니다 (요청 중에 돌린 칸은 합쳐서 다음에 보냄). 응답 JSON 에 `"value": 42` 가 있으면 화면에 숫자로 보여 줍니다
+(예: 지금 조명 밝기를 돌려 주기). 홈 어시스턴트 [웹훅 트리거](https://www.home-assistant.io/docs/automation/trigger/#webhook-trigger)에 바로 붙습니다.
+
+이때도 나가는 연결만 씁니다. 기기에서 듣는 포트는 없고, 응답이 USB 입력으로 바뀌는 일도 없습니다.
+배터리로 쓸 때 20초 동안 접속을 못 하면 Wi-Fi 를 끄고, PC 에 다시 꽂으면 다시 시도합니다.
 
 ## 빌드
 
