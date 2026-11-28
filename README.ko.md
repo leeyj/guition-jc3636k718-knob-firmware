@@ -38,6 +38,8 @@ Arduino 펌웨어입니다. 책상 위 USB 노브로 씁니다. PC 음량, 마�
   SUSPEND 를 뽑힘으로 보세요.
 - 패널을 초기화하기 전에 USB CDC 포트를 최대 4초 기다립니다. 이 기다림을 뺀 빌드는 화면이 안 나왔습니다.
 - 보드에 두 번째 칩(ESP32-U4WDH)이 있습니다. 이 펌웨어는 건드리지 않습니다.
+  **USB-C 는 꽂는 방향에 따라 붙는 칩이 바뀝니다:** 한쪽은 ESP32-S3, 뒤집으면 ESP32 에 붙습니다
+  ([Waveshare 위키](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8)). 굽는 대상은 늘 ESP32-S3 입니다.
 
 ## 내 보드 확인
 
@@ -116,7 +118,17 @@ IDE 의 *업로드* 버튼과 `arduino-cli upload` 는 이 USB 구성에서 **�
 **1. 다운로드 모드 들어가기:** **BOOT** 를 누른 채 **리셋** (또는 전원 켜기) → 새 COM 포트가 생깁니다.
 배터리가 있어서 선을 뽑아도 다운로드 모드가 **유지됩니다** — 빠져나오려면 전원을 껐다 켜세요.
 
-**2. 기본 펌웨어부터 백업하세요** (다른 곳에서 못 구할 수도 있습니다):
+그 포트가 두 번째 ESP32 칩이 아니라 **ESP32-S3** 인지 확인하세요:
+
+```
+esptool --port COMx chip-id
+```
+
+`ESP32-S3` 가 아니라 `ESP32` 로 나오면, 뽑아서 **USB-C 를 180° 뒤집어** 다시 꽂고 해 보세요.
+
+**2. 기본 펌웨어 백업 (권장).** Waveshare 가 공장 펌웨어를 공개하고 있지만
+([BIN 파일](https://files.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8/ESP32-S3-Knob-Touch-LCD-1.8-BIN.zip)),
+내 보드에 들어 있는 빌드와 다를 수 있습니다. 내 보드 백업이 가장 정확하게 되돌리는 방법입니다:
 
 ```
 esptool --port COMx read-flash 0 0x1000000 stock_16MB.bin
@@ -143,7 +155,10 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 `-Mac` (`esptool --port COMx read-mac` 으로 확인)을 주면 ESP32 보드가 여러 개 꽂혀 있어도 엉뚱한 보드에 굽지 않습니다
 (모두 같은 USB ID 를 씀). 스크립트 없이: 다운로드 모드에서 `esptool --port COMx write-flash 0x10000 knob/build/knob.ino.bin`.
 
-**기본 펌웨어로 되돌리기:** 다운로드 모드에서 `esptool --port COMx write-flash 0 stock_16MB.bin`.
+**기본 펌웨어로 되돌리기:** 다운로드 모드에서 내 백업으로 —
+`esptool --port COMx write-flash 0 stock_16MB.bin` — 하거나, 공식 BIN 을 받아 위키의
+[BIN File Flashing](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8#BIN_File_Flashing) 절대로 굽습니다
+(ESP32 용이 아니라 ESP32-S3 용 파일을 고르세요).
 
 ## 고양이
 

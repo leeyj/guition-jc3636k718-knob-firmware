@@ -39,6 +39,8 @@ Hardware notes that cost me time:
   Treat suspended as unplugged.
 - Wait for the USB CDC port (up to 4 s) before initialising the panel; a build without that wait gave a blank screen.
 - There is a second chip (ESP32-U4WDH) on the board. This firmware does not touch it.
+  **The USB-C port is switched by plug orientation:** one way connects to the ESP32-S3, flipped it connects to the
+  ESP32 (per the [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8)). Always flash the ESP32-S3.
 
 ## Check your board
 
@@ -119,7 +121,17 @@ The IDE's *Upload* button / `arduino-cli upload` does **not** work with this USB
 **1. Enter download mode:** hold **BOOT**, press **reset** (or switch power on) → a new COM port appears.
 The board has a battery, so it **stays** in download mode after unplugging — switch power off and on to leave it.
 
-**2. Back up the stock firmware first** (it may not be available anywhere else):
+Check that the port is the **ESP32-S3**, not the second ESP32 chip:
+
+```
+esptool --port COMx chip-id
+```
+
+If it reports `ESP32` (not `ESP32-S3`), unplug, **flip the USB-C plug 180°**, and try again.
+
+**2. Back up your stock firmware (recommended).** Waveshare publishes the factory firmware
+([BIN file](https://files.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8/ESP32-S3-Knob-Touch-LCD-1.8-BIN.zip)),
+but the build on your unit may differ from it, so a backup of your own board is the exact way back:
 
 ```
 esptool --port COMx read-flash 0 0x1000000 stock_16MB.bin
@@ -147,7 +159,10 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 are plugged in (they all use the same USB ID). Without the script: download mode, then
 `esptool --port COMx write-flash 0x10000 knob/build/knob.ino.bin`.
 
-**Restore the stock firmware:** download mode, then `esptool --port COMx write-flash 0 stock_16MB.bin`.
+**Restore the stock firmware:** download mode, then either your backup —
+`esptool --port COMx write-flash 0 stock_16MB.bin` — or the official BIN, following the wiki's
+[BIN File Flashing](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8#BIN_File_Flashing) section
+(take care to pick the ESP32-S3 file, not the ESP32 one).
 
 ## The cat
 
