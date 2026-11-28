@@ -84,45 +84,70 @@ Works with a Home Assistant [webhook trigger](https://www.home-assistant.io/docs
 Still outgoing-only: nothing listens on the device, and replies never turn into USB input.
 On battery, Wi-Fi gives up after 20 s without a connection and retries when the PC is back.
 
+## What you need
+
+| | What | Notes |
+|---|---|---|
+| 1 | **USB-C data cable** | Charge-only cables do not show a COM port. No USB driver is needed (the ESP32-S3 has native USB) |
+| 2 | **Arduino IDE 2.x** ([download](https://www.arduino.cc/en/software)) or `arduino-cli` | Tested with arduino-cli 1.5.1 |
+| 3 | **ESP32 board package by Espressif, 3.3.x** | IDE: *Boards Manager* → search `esp32` → install *esp32 by Espressif Systems*. Tested 3.3.10 |
+| 4 | **LVGL 9.2.2** | IDE: *Library Manager* → search `lvgl` → install **9.2.2** (not 8.x, not 9.3+) |
+| 5 | **`lvgl_config/lv_conf.h`** from this repo | Copy it **next to** the `lvgl` library folder: `Documents/Arduino/libraries/lv_conf.h` |
+| 6 | **esptool** | Already included with the ESP32 package: `%LOCALAPPDATA%\Arduino15\packages\esp32\tools\esptool_py\<version>\esptool.exe` (Windows). Or `pip install esptool`. Older versions are called `esptool.py` and spell commands with `_` (`read_flash`, `write_flash`) |
+| 7 | Windows PowerShell | Only for `tools/flash.ps1`. On macOS/Linux use the esptool commands below |
+| 8 | *(optional)* Python 3 + Pillow + Chrome | Only to redraw the cat (`tools/face/make_face.py`) |
+
 ## Build
 
-Arduino ESP32 core **3.3.x** (tested 3.3.10), LVGL **9.2.2**.
-
-1. Install LVGL 9.2.2 (Library Manager) and copy `lvgl_config/lv_conf.h` **next to** the `lvgl` library folder
-   (`.../libraries/lv_conf.h`). It is the stock template with only two changes.
-2. Compile with these board options (Arduino IDE: *ESP32S3 Dev Module*, USB CDC On Boot = Enabled,
-   USB Mode = USB-OTG (TinyUSB), Flash Size = 16MB, Partition Scheme = Custom, PSRAM = OPI):
+1. Open `knob/knob.ino` in the IDE and pick **ESP32S3 Dev Module** with:
+   USB CDC On Boot = **Enabled**, USB Mode = **USB-OTG (TinyUSB)**, Flash Size = **16MB**,
+   Partition Scheme = **Custom**, PSRAM = **OPI PSRAM**.
+2. *Sketch → Export Compiled Binary*, or with arduino-cli:
 
 ```
 arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default,UploadMode=cdc,FlashMode=qio,FlashSize=16M,PartitionScheme=custom,PSRAM=opi --output-dir knob/build knob
 ```
 
-`knob/partitions.csv` is picked up automatically (one 6 MB app, no OTA).
+`knob/partitions.csv` is picked up automatically (one 6 MB app, no OTA). Output: `knob/build/knob.ino.bin`,
+`knob.ino.bootloader.bin`, `knob.ino.partitions.bin` (the IDE's *Export* puts them one folder deeper, in
+`knob/build/esp32.esp32.esp32s3/` — use that path below, or `-Bin` for the script).
 
 ## Flash
 
-**Back up the stock firmware first** — you cannot download it anywhere else:
+The IDE's *Upload* button / `arduino-cli upload` does **not** work with this USB setup. Use esptool (or the script).
 
-1. Hold **BOOT**, press reset (or power) → the ROM serial port appears (USB-Serial/JTAG).
-2. `esptool --port COMx read-flash 0 0x1000000 stock_16MB.bin`
+**1. Enter download mode:** hold **BOOT**, press **reset** (or switch power on) → a new COM port appears.
+The board has a battery, so it **stays** in download mode after unplugging — switch power off and on to leave it.
 
-First flash over the stock firmware (still in download mode):
+**2. Back up the stock firmware first** (it may not be available anywhere else):
 
 ```
-powershell -File tools\flash.ps1 -RomPort COMx -First
+esptool --port COMx read-flash 0 0x1000000 stock_16MB.bin
 ```
 
-After that, no buttons needed — the script resets the running firmware into download mode via a 1200-baud touch:
+**3. First flash over the stock firmware** — the stock partition table is different, so write all three files:
+
+```
+esptool --port COMx write-flash 0x0 knob/build/knob.ino.bootloader.bin 0x8000 knob/build/knob.ino.partitions.bin 0x10000 knob/build/knob.ino.bin
+```
+
+Then switch power off and on. (`tools\flash.ps1 -RomPort COMx -First` does the same on Windows.)
+
+> ⚠️ Step 3 from a **stock** board has not been tested by me yet — my board already ran this layout.
+> The files and addresses are the standard Arduino ESP32 ones. If it works (or not) for you, please open an issue.
+
+**4. Later updates — no buttons needed.** The script sends a 1200-baud "touch" to the running firmware, which
+reboots into download mode, then writes only the app:
 
 ```
 powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 ```
 
-`-Mac` (from `esptool read-mac`) makes sure the right board is written when several ESP32 boards are plugged in.
-`arduino-cli upload` does not work with this USB setup — use the script, or esptool directly
-(`write-flash 0x0 knob.ino.bootloader.bin 0x8000 knob.ino.partitions.bin 0x10000 knob.ino.bin`).
+`-Mac` (from `esptool --port COMx read-mac`) makes sure the right board is written when several ESP32 boards
+are plugged in (they all use the same USB ID). Without the script: download mode, then
+`esptool --port COMx write-flash 0x10000 knob/build/knob.ino.bin`.
 
-Restore the stock firmware: download mode, then `esptool --port COMx write-flash 0 stock_16MB.bin`.
+**Restore the stock firmware:** download mode, then `esptool --port COMx write-flash 0 stock_16MB.bin`.
 
 ## The cat
 
