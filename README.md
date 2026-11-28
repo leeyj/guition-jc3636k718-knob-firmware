@@ -39,8 +39,11 @@ Hardware notes that cost me time:
   Treat suspended as unplugged.
 - Wait for the USB CDC port (up to 4 s) before initialising the panel; a build without that wait gave a blank screen.
 - There is a second chip (ESP32-U4WDH) on the board. This firmware does not touch it.
-  **The USB-C port is switched by plug orientation:** one way connects to the ESP32-S3, flipped it connects to the
-  ESP32 (per the [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8)). Always flash the ESP32-S3.
+  **USB-C orientation:** the [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8) says
+  flipping the plug switches the port between the ESP32-S3 and the ESP32. **On my unit it does not:** both
+  orientations (C-to-C and A-to-C cables) connect only to the ESP32-S3, and the ESP32's USB-UART never shows up.
+  This firmware only needs the ESP32-S3, so that is fine. If your board *does* reach the ESP32 when flipped,
+  please open an issue — I'd like to know which revision behaves which way.
 
 ## Check your board
 
@@ -127,7 +130,8 @@ Check that the port is the **ESP32-S3**, not the second ESP32 chip:
 esptool --port COMx chip-id
 ```
 
-If it reports `ESP32` (not `ESP32-S3`), unplug, **flip the USB-C plug 180°**, and try again.
+It should say `ESP32-S3`. If it says `ESP32`, your board switches chips by plug orientation (mine does not —
+see the hardware notes): unplug, flip the USB-C plug 180°, try again — and please tell me in an issue.
 
 **2. Back up your stock firmware (recommended).** Waveshare publishes the factory firmware
 ([BIN file](https://files.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8/ESP32-S3-Knob-Touch-LCD-1.8-BIN.zip)),

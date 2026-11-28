@@ -38,8 +38,10 @@ Arduino 펌웨어입니다. 책상 위 USB 노브로 씁니다. PC 음량, 마�
   SUSPEND 를 뽑힘으로 보세요.
 - 패널을 초기화하기 전에 USB CDC 포트를 최대 4초 기다립니다. 이 기다림을 뺀 빌드는 화면이 안 나왔습니다.
 - 보드에 두 번째 칩(ESP32-U4WDH)이 있습니다. 이 펌웨어는 건드리지 않습니다.
-  **USB-C 는 꽂는 방향에 따라 붙는 칩이 바뀝니다:** 한쪽은 ESP32-S3, 뒤집으면 ESP32 에 붙습니다
-  ([Waveshare 위키](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8)). 굽는 대상은 늘 ESP32-S3 입니다.
+  **USB-C 방향:** [Waveshare 위키](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8)는 플러그를 뒤집으면
+  ESP32-S3 와 ESP32 가 바뀐다고 합니다. **제 보드는 그렇지 않습니다.** 두 방향 모두(C-to-C, A-to-C 케이블)
+  ESP32-S3 에만 붙고, ESP32 쪽 USB-UART 는 한 번도 나타나지 않았습니다. 이 펌웨어는 ESP32-S3 만 쓰니 문제없습니다.
+  뒤집었을 때 ESP32 가 잡히는 보드라면 이슈로 알려 주세요 — 판마다 어떻게 다른지 모으고 싶습니다.
 
 ## 내 보드 확인
 
@@ -124,7 +126,8 @@ IDE 의 *업로드* 버튼과 `arduino-cli upload` 는 이 USB 구성에서 **�
 esptool --port COMx chip-id
 ```
 
-`ESP32-S3` 가 아니라 `ESP32` 로 나오면, 뽑아서 **USB-C 를 180° 뒤집어** 다시 꽂고 해 보세요.
+`ESP32-S3` 로 나와야 합니다. `ESP32` 로 나오면 꽂는 방향에 따라 칩이 바뀌는 보드입니다 (제 보드는 아님 —
+위 하드웨어 메모 참고). 뽑아서 USB-C 를 180° 뒤집어 다시 꽂고 해 보시고, 이슈로도 알려 주세요.
 
 **2. 기본 펌웨어 백업 (권장).** Waveshare 가 공장 펌웨어를 공개하고 있지만
 ([BIN 파일](https://files.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8/ESP32-S3-Knob-Touch-LCD-1.8-BIN.zip)),
