@@ -1,0 +1,42 @@
+name: Bug (버그)
+description: Something in the firmware doesn't work as the README says. README 대로 동작하지 않을 때.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: input
+    id: fw
+    attributes:
+      label: Firmware version (펌웨어 버전)
+      description: Shown on the screen and in the boot log line `[knob] fw ...`. 화면과 부팅 로그에 나옵니다.
+      placeholder: "1.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: wifi
+    attributes:
+      label: KNOB_WIFI
+      options:
+        - "0 (default, USB only)"
+        - "1 (HTTP mode)"
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? (무슨 일이 있었고, 무엇을 기대했나요?)
+      placeholder: "Mode / what you did (turn, tap, long-press) / what you saw"
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Serial log (시리얼 로그)
+      description: 115200, DTR and RTS on. 115200, DTR·RTS 켜고.
+      render: text
+
+  - type: input
+    id: env
+    attributes:
+      label: PC OS, ESP32 core and LVGL versions (PC 운영체제·ESP32 패키지·LVGL 버전)
+      placeholder: "Windows 11, esp32 3.3.x, LVGL 9.2.2"
