@@ -1,35 +1,47 @@
-/* USB desk knob firmware for the Waveshare ESP32-S3-Knob-Touch-LCD-1.8 (360x360 round LCD)
- * https://github.com/leeyj/waveshare-knob-s3-firmware  - MIT License
+/* Desk knob firmware for the Guition JC3636K718 (1.8" ESP32-S3 knob, 360x360 round LCD)
+ * https://github.com/leeyj/guition-jc3636k718-knob-firmware  - MIT License
+ *
+ * NOT for the Waveshare ESP32-S3-Knob-Touch-LCD-1.8: that is a different board (other pins, two chips).
  *
  * What it does
  *   - USB composite device: CDC (log + 1200 bps reset for flashing) + HID Consumer Control + wheel-only mouse
- *   - Modes (modes.h): PC volume / Scroll / Timer. Long-press the screen = mode list (turn or swipe, tap to pick)
+ *     + vendor HID (Radial mode events for the PC agent)
+ *   - Bluetooth LE HID: the same Consumer Control + wheel when USB is not connected (3 pairing slots)
+ *   - Modes (modes.h): PC volume / Scroll (| Media) / Timer / Toy / BT / Radial.
+ *     Long-press the screen = mode list (turn or swipe, tap anywhere to pick)
  *       PC volume: detent = volume key, tap = play/pause, speaker icon = mute
- *       Scroll:    detent = wheel notch (high-resolution wheel + acceleration), tap = vertical <-> horizontal
+ *       Scroll:    detent = wheel notch (high-resolution wheel + acceleration), tap = vertical <-> horizontal,
+ *                  bottom button = accel / fine. Swipe left = Media page: detent = next / previous track
  *       Timer:     turn = minutes, tap = start/pause, LED ring = remaining time
+ *       Toy:       nothing is sent - click sounds, flick and let go = spinning top
+ *       BT:        turn = browse slots, tap = connect / pair, trash = forget
+ *       Radial:    turn / tap / swipe = events for the PC agent (pc_agent/), which draws a radial menu on the PC
  *   - Bottom LED ring (12x WS2812): dim mode colour, brighter while turning
- *   - Haptics: DRV2605L in LRA mode, per-mode effects and "end stop" bumps
+ *   - Haptics: DRV2605L in LRA mode, a tick when a finger lands, per-mode effects and "end stop" bumps
  *   - Idle face: a cat that blinks and looks around (face_cat.c + eyes drawn in code)
- *   - Battery: when the PC is not holding the USB link -> dim after 30 s, deep sleep after 3 min,
- *     knob or touch wakes it. Logs how long the last battery run lasted ("bat 5h12m" on screen)
+ *   - Battery: voltage on the info line. When the PC is not holding the USB link -> dim after 30 s,
+ *     deep sleep after 3 min, knob or touch wakes it. Logs how long the last battery run lasted ("bat 5h12m")
+ *   - RAM log: every log line is also kept in PSRAM (1 MB) - send 'l' over serial to dump it (see README)
  *
- * Pins: this board revision does NOT match the public schematic / Waveshare demo pins.
- *   The values below were verified on real hardware - see README "Pins". Check your board first.
+ * Pins: verified on real hardware - see README "Pins". Check your board first.
  *
  * Optional Wi-Fi (KNOB_WIFI 1, off by default): adds an "HTTP" mode - turn / tap send an HTTP POST to the URL
  *   in secrets.h (copy secrets.example.h), e.g. a Home Assistant webhook. Outgoing connections only.
  *
  * Safety choices (keep them if you fork):
- *   - No OTA, no listening ports, no Bluetooth. Firmware is flashed over USB only.
+ *   - No OTA, no listening ports. Firmware is flashed over USB only.
  *     Wi-Fi is compiled in only with KNOB_WIFI 1, and then only makes outgoing requests
- *   - Data from the network never produces USB input (the HTTP task only updates on-screen values)
- *   - No HID keyboard. The mouse only sends wheel / pan (x, y and buttons are always 0)
- *   - The second chip on the board (ESP32-U4WDH) is not touched
+ *   - Data from the network or the PC never produces input (the HTTP task only updates on-screen values;
+ *     vendor HID output reports only mark "agent alive")
+ *   - No HID keyboard, on USB or Bluetooth. The mouse only sends wheel / pan (x, y and buttons are always 0)
+ *   - Radial sends events, not keys - the PC agent maps them to the shortcuts you configured
+ *   - Bluetooth: a new device can pair only inside a 60 s window you open on the knob, with numeric
+ *     comparison confirmed on the knob screen. Only the device in the selected slot is accepted
  *
- * Build: see README (arduino-cli, ESP32 core 3.x, LVGL 9.2)
+ * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.2.0"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -41,25 +53,98 @@
 #include "esp_timer.h"
 #include "esp_lcd_sh8601.h"
 #include "st77916_init.h"
+#if ARDUINO_USB_MODE
+#error "Build with Tools > USB Mode = USB-OTG (TinyUSB) (fqbn USBMode=default) - HID needs it"
+#endif
 #include "USB.h"
 #include "esp_sleep.h"
+#include "esp_core_dump.h"
 #include "esp_system.h"
 #include "esp_rtc_time.h"
 #include "driver/rtc_io.h"
 #include "driver/gpio.h"
 #include "USBHIDConsumerControl.h"
 #include "USBHID.h"
+#include "USBHIDVendor.h"
 #include <Preferences.h>
 #include "modes.h"
+// Bluetooth LE HID: Arduino core BLE (NimBLE). Consumer Control + wheel only
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEHIDDevice.h>        // HID_MOUSE appearance only (the GATT table is registered by hand, see below)
+#include <BLESecurity.h>
+#include "host/ble_hs.h"
+#include "host/ble_store.h"
 #if KNOB_WIFI
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include "secrets.h"            // WIFI_SSID, WIFI_PASSWORD, HTTP_URL (+ optional HTTP_AUTH_HEADER / HTTP_AUTH_VALUE)
 #endif
 
+// ---------- RAM log: every log line also goes to a PSRAM ring with boot-relative ms -> serial 'l' dumps it ----------
+// Useful on battery / Bluetooth, where there is no serial port: plug USB back in (no reboot) before the next
+// deep sleep and send 'l'. Lost on deep sleep or power off (PSRAM is not powered while asleep).
+// The per-pulse knob debug line ("[knob] pin ...") stays serial-only. 'l' = last 32 KB, 'L' = everything (slow)
+#define DLOG_BYTES (1024 * 1024)
+#define DLOG_TAIL (32 * 1024)
+class RingLog : public Print {
+ public:
+  void begin() { if (!buf) buf = (char *)heap_caps_malloc(DLOG_BYTES, MALLOC_CAP_SPIRAM); }
+  size_t write(uint8_t c) override { return write(&c, 1); }
+  size_t write(const uint8_t *p, size_t n) override {
+    Serial.write(p, n);
+    if (!buf || !n) return n;
+    char ts[12];
+    int k = snprintf(ts, sizeof ts, "%8lu ", (unsigned long)millis());
+    portENTER_CRITICAL(&mux);
+    for (size_t i = 0; i < n; i++) {
+      if (bol) {
+        bol = false;
+        skip_line = n - i >= 10 && memcmp(p + i, "[knob] pin", 10) == 0;   // serial only
+        if (!skip_line) for (int j = 0; j < k; j++) put(ts[j]);
+      }
+      if (!skip_line) put((char)p[i]);
+      if (p[i] == '\n') { bol = true; skip_line = false; }
+    }
+    portEXIT_CRITICAL(&mux);
+    return n;
+  }
+  void dump(bool all) {                          // copy small chunks under the lock, print outside it
+    if (!buf) { Serial.println("[log] no buffer"); return; }
+    portENTER_CRITICAL(&mux);
+    uint32_t end = w, kept = w > DLOG_BYTES ? DLOG_BYTES : w;
+    portEXIT_CRITICAL(&mux);
+    uint32_t want = all || kept < DLOG_TAIL ? kept : DLOG_TAIL;
+    uint32_t start = end - want;
+    Serial.printf("[log] fw %s  up %lums  kept %lu bytes, showing %lu%s%s\n", FW_VERSION, (unsigned long)millis(),
+                  (unsigned long)kept, (unsigned long)want, end > DLOG_BYTES ? "  (wrapped, oldest dropped)" : "",
+                  want < kept ? "  ('L' = all)" : "");
+    bool skip = start != 0;                      // wrapped: start at the next whole line
+    char tmp[256];
+    while (start < end) {
+      uint32_t m = end - start < sizeof tmp ? end - start : sizeof tmp;
+      portENTER_CRITICAL(&mux);
+      for (uint32_t i = 0; i < m; i++) tmp[i] = buf[(start + i) % DLOG_BYTES];
+      portEXIT_CRITICAL(&mux);
+      uint32_t off = 0;
+      if (skip) { while (off < m && tmp[off] != '\n') off++; if (off < m) { off++; skip = false; } }
+      if (off < m) Serial.write((const uint8_t *)tmp + off, m - off);
+      start += m;
+    }
+    Serial.println("[log] end");
+  }
+ private:
+  void put(char c) { buf[w % DLOG_BYTES] = c; w++; }
+  char *buf = nullptr;
+  uint32_t w = 0;
+  bool bol = true, skip_line = false;
+  portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+};
+static RingLog DLog;
+
 #define LCD_W 360
 #define LCD_H 360
-// ---- Pins (verified on hardware; they differ from the public schematic) ----
+// ---- Pins (verified on hardware) ----
 #define LCD_CLK  11             // ST77916, QSPI
 #define LCD_CS   12
 #define LCD_D0   13
@@ -80,6 +165,10 @@
 // GPIO 0 is a boot strapping pin - keep it high-impedance/high at reset
 #define LED_PIN   0
 #define LED_N     12
+// Battery voltage: VCC_OUT -> 10k/10k divider -> GPIO 6. Measured: ~4.44 V with USB in (charger output,
+// not the cell), ~4.08 V on battery
+#define BAT_ADC   6
+#define BAT_USB_MV 4300         // above this = USB power (a 1-cell Li-ion never goes over 4.2 V)
 
 #define TP_ADDR  0x15
 #define DRV_ADDR 0x5A
@@ -95,7 +184,8 @@ LV_FONT_DECLARE(font_clock80);
 static esp_lcd_panel_handle_t panel = NULL;
 static esp_lcd_panel_io_handle_t lcd_io = NULL;   // kept for the sleep-in command
 static lv_display_t *disp = NULL;
-static lv_obj_t *arc, *icon, *target, *info, *mute_btn, *tlabel;
+static lv_obj_t *arc, *icon, *target, *info, *mute_btn, *tlabel, *accel_btn, *accel_lbl, *page_dot[2];
+static lv_obj_t *bt_status, *forget_btn;          // BT mode: slot status line, forget button
 static lv_obj_t *menu = NULL, *menu_items[N_MODES];
 static lv_timer_t *menu_timer = NULL;
 static int menu_sel = 0;
@@ -147,11 +237,20 @@ public:
   }
 };
 static WheelHID Wheel;
+// Radial mode: the core's vendor HID (usage page 0xFF00, report ID 6) - no hand-written descriptor
+static USBHIDVendor AgentHID(AGENT_REPORT_SIZE);
 static Preferences prefs;
 
-// Current mode (NVS "knob": mode, axis_h)
-static int cur_mode = 0;
+// Current mode (NVS "knob": mode = ModeKind, axis_h, accel, scr_media)
+static int cur_mode = 0;                      // index into MODES[]
+static bool scroll_media = false;             // Scroll mode page: false = scroll, true = Media (track skip)
+static ModeKind cur_kind() {                  // what the knob does right now (Scroll has two pages)
+  ModeKind k = MODES[cur_mode].kind;
+  if (k == MODE_SCROLL && scroll_media) return MODE_MEDIA;
+  return k;
+}
 static bool scroll_h = false;                 // scroll axis: false = vertical, true = horizontal
+static bool scroll_accel = true;              // scroll acceleration on (bottom button "accel" / "fine")
 static bool usb_ok_now = false;
 static volatile bool usb_suspended = false;   // USB events (cable out / PC asleep = SUSPEND)
 static void usb_event_cb(void *, esp_event_base_t base, int32_t id, void *) {
@@ -169,6 +268,14 @@ static uint32_t timer_end = 0, timer_left = 0, timer_done_t = 0;
 static bool face_on = false;
 static uint32_t last_input = 0;
 static volatile bool face_wake_req = false;
+static uint32_t last_knob_t = 0;               // last detent (TAP_AFTER_KNOB_MS)
+
+// A tap during / right after turning is dropped (volume / scroll / media taps only)
+static bool tap_during_knob(const char *what) {
+  if (last_knob_t == 0 || millis() - last_knob_t >= TAP_AFTER_KNOB_MS) return false;
+  DLog.printf("[tap] ignored %s (knob %lums ago)\n", what, (unsigned long)(millis() - last_knob_t));
+  return true;
+}
 
 // ---------- Display ----------
 static bool on_trans_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *e, void *ctx) {
@@ -219,19 +326,19 @@ static void lcd_init() {
   ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
   ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_disp_on_off(panel, true));
 
-  const size_t buf_px = LCD_W * 36;
+  const size_t buf_px = LCD_W * 24;            // 2 x 17 KB internal DMA RAM (the BLE stack needs the rest)
   void *b1 = heap_caps_malloc(buf_px * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
   void *b2 = heap_caps_malloc(buf_px * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  Serial.printf("[lcd] buf %p %p, dma free %u largest %u\n", b1, b2,
-                (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
-                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  DLog.printf("[lcd] buf %p %p, dma free %u largest %u\n", b1, b2,
+              (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
   lv_display_set_buffers(disp, b1, b2, buf_px * 2, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(disp, flush_cb);
   lv_display_add_event_cb(disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, NULL);
 
   bool bl_ok = ledcAttach(LCD_BL, 20000, 8);
   ledcWrite(LCD_BL, BL_LEVEL);
-  Serial.printf("[lcd] backlight %s\n", bl_ok ? "ok" : "FAILED");
+  DLog.printf("[lcd] backlight %s\n", bl_ok ? "ok" : "FAILED");
 }
 
 // ---------- I2C: touch and haptics ----------
@@ -257,11 +364,21 @@ static bool tp_read(uint16_t *x, uint16_t *y) {
 
 // A touch that wakes the face only wakes the screen; that finger is ignored until it lifts
 static bool touch_swallow = false;
+static void haptic_tick();
+
+// A swipe over the idle face: that finger never reaches LVGL, so the swipe is measured here from the
+// first and last points -> loop() switches the page
+static volatile int8_t swipe_req = 0;               // -1 = finger moved left (second page), +1 = right (first page)
 
 static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
+  static bool was_down = false;                      // the moment a finger lands = one haptic tick
+  static bool sw_track = false;                      // finger that landed on the face = measuring a swipe
+  static int16_t sw_x0, sw_y0, sw_x1, sw_y1;
   uint16_t x, y;
   if (tp_read(&x, &y)) {
     if (face_on || touch_swallow) {
+      if (!touch_swallow && face_on) { sw_track = true; sw_x0 = x; sw_y0 = y; }
+      if (sw_track) { sw_x1 = x; sw_y1 = y; }
       if (face_on) face_wake_req = true;
       touch_swallow = true;
       data->state = LV_INDEV_STATE_RELEASED;
@@ -271,13 +388,21 @@ static void touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
     data->point.x = x > LCD_W - 1 ? LCD_W - 1 : x;
     data->point.y = y > LCD_H - 1 ? LCD_H - 1 : y;
     data->state = LV_INDEV_STATE_PRESSED;
+    if (!was_down) haptic_tick();                    // tap, long press and swipe all get it on landing (actions run on release)
+    was_down = true;
   } else {
+    if (sw_track) {
+      int dx = sw_x1 - sw_x0, dy = sw_y1 - sw_y0;
+      if (abs(dx) >= SWIPE_MIN_PX && abs(dx) >= 2 * abs(dy)) swipe_req = dx < 0 ? -1 : 1;
+      sw_track = false;
+    }
     touch_swallow = false;
+    was_down = false;
     data->state = LV_INDEV_STATE_RELEASED;
   }
 }
 
-// Haptics: DRV2605L, LRA mode, library 6 (the Waveshare demo uses ERM / library 1, which feels weak)
+// Haptics: DRV2605L, LRA mode, library 6 (an ERM / library 1 setup feels weak on this motor)
 static bool drv_ok = false;
 
 static void haptic_apply() {
@@ -319,6 +444,7 @@ static void haptic_pulses(int n) {
 // Sampled every 3 ms; a detent counts when the pin goes back HIGH after a long enough LOW
 static volatile int32_t knob_steps = 0;
 static volatile uint16_t knob_log[16];        // pulse lengths for the serial log (0x4000 = UP pin, 0x8000 = ignored)
+static volatile uint32_t knob_log_t[16];      // when that pulse ended (ms) - gaps between detents (Toy speed)
 static volatile uint8_t knob_log_w = 0;
 
 static void knob_timer_cb(void *) {
@@ -341,21 +467,421 @@ static void knob_timer_cb(void *) {
       bool ok = n > 0;
       if (ok) { knob_steps += k ? n : -n; last_ok[k] = now; pending[k] = 0; }
       knob_log[knob_log_w & 15] = (low_ms[k] & 0x3FFF) | (k ? 0x4000 : 0) | (ok ? 0 : 0x8000);
-      knob_log_w++;
+      knob_log_t[knob_log_w & 15] = now;
+      knob_log_w = knob_log_w + 1;
       low_ms[k] = 0;
     }
   }
 }
 
-// ---------- USB HID ----------
-// Nothing is sent while the PC is not holding the link (SendReport would block the UI)
-static bool hid_send(uint16_t key, int times = 1) {
-  if (!USB) return false;
-  for (int i = 0; i < times; i++) {
-    Consumer.press(key);
-    Consumer.release();
+// ---------- Bluetooth LE HID ----------
+// The knob = BLE mouse (wheel only) + Consumer Control. Three slots (BT_SLOT_NAMES), one host each; only the
+// host in the selected slot (bt_sel) is accepted.
+//  - Advertises when a slot is paired and USB is not up (or while a pairing window is open, even with USB)
+//  - Pairing: tap an empty slot -> BT_PAIR_WINDOW_MS window + numeric comparison (tap the knob screen = yes).
+//    Pairing requests outside the window are rejected
+//  - Accepting: only after encryption, and only if the host's identity address (resolved from its RPA)
+//    matches the selected slot. Otherwise the link is dropped
+//  - Input is sent only from hand actions (knob / tap). With USB up, input goes over USB only (one path per action)
+#define BT_RID_CONSUMER 1
+#define BT_RID_WHEEL    2
+static const uint8_t BT_REPORT_MAP[] = {
+  0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, BT_RID_CONSUMER,                     // Consumer Control (one 16-bit usage)
+  0x15, 0x00, 0x26, 0xFF, 0x03, 0x19, 0x00, 0x2A, 0xFF, 0x03, 0x75, 0x10, 0x95, 0x01, 0x81, 0x00,
+  0xC0,
+  0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, BT_RID_WHEEL,                        // Mouse - buttons, X, Y always 0
+  0x09, 0x01, 0xA1, 0x00,
+  0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
+  0x95, 0x01, 0x75, 0x05, 0x81, 0x03,
+  0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06,   // X, Y, Wheel
+  0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,                     // AC Pan
+  0xC0, 0xC0,
+};
+#define BT_NONE BLE_HS_CONN_HANDLE_NONE
+// ESP32 core 3.3.x pitfall: at boot initArduino() asks bleInUse() (weak, default false) and releases the BLE
+// memory -> later BLEDevice::init fails and createServer() returns NULL (crash in setCallbacks). Override it.
+// Classic BT memory is still released (the S3 has none)
+extern "C" bool bleInUse(void) { return true; }
+static portMUX_TYPE bt_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool bt_up = false;                       // BLE host is up and the GATT table is registered
+static bool bt_inited = false;
+static volatile uint16_t bt_conn = BT_NONE;      // current link (only one - advertising stops when connected)
+static volatile uint32_t bt_conn_t = 0;
+static volatile bool bt_ready = false;           // encrypted + selected-slot host confirmed = OK to send
+static ble_addr_t bt_addr[BT_SLOTS];             // identity address per slot (type 0xFF = empty), NVS bt0..bt2 (bt_mux)
+static bool bt_slot_ok[BT_SLOTS];                // for the screen: slot is paired (NVS + present in the NimBLE bond store)
+static volatile int bt_sel = 0;                  // slot to connect to (NVS bt_sel)
+static int bt_view = 0;                          // slot shown on the BT mode screen
+static volatile int bt_pair_slot = -1;           // slot with an open pairing window (-1 = closed)
+static volatile uint32_t bt_pair_until = 0;
+static volatile uint32_t bt_pin = 0;             // numeric comparison value (host task -> loop screen)
+static volatile int bt_pin_st = 0;               // 0 none, 1 waiting for the knob, 2 yes, 3 no
+static volatile bool bt_pin_ok = false;          // this link passed numeric comparison = new pairing in progress
+static volatile bool bt_new = false;             // host -> loop: newly paired (bt_new_addr)
+static ble_addr_t bt_new_addr;
+static volatile uint32_t bt_seq = 0;             // host -> loop: state changed -> refresh the screen
+static uint32_t bt_keep_until = 0;               // paired with USB plugged in: delay the drop until then
+static bool bt_adv = false;
+
+static bool bt_addr_eq(const ble_addr_t &a, const ble_addr_t &b) { return a.type == b.type && !memcmp(a.val, b.val, 6); }
+static const char *bt_addr_str(const ble_addr_t &a) {      // for logs (called from loop and the host task - print right away)
+  static char s[2][24];
+  static uint8_t w = 0;
+  char *o = s[w++ & 1];
+  snprintf(o, 24, "%02x:%02x:%02x:%02x:%02x:%02x/%d", a.val[5], a.val[4], a.val[3], a.val[2], a.val[1], a.val[0], a.type);
+  return o;
+}
+
+static void bt_drop(const char *why) {           // drop the current link (not twice for the same link)
+  static uint16_t sent = BT_NONE;
+  static uint32_t sent_t = 0;
+  uint16_t c = bt_conn;
+  if (c == BT_NONE) return;
+  bt_ready = false;
+  if (c == sent && millis() - sent_t < 3000) return;
+  sent = c; sent_t = millis();
+  ble_gap_terminate(c, BLE_ERR_REM_USER_CONN_TERM);
+  DLog.printf("[bt] drop %u (%s)\n", (unsigned)c, why);
+}
+
+class BtServerCb : public BLEServerCallbacks {
+  void onConnect(BLEServer *, ble_gap_conn_desc *d) override {
+    // On a bonded reconnect the encryption event often arrives first and already took this handle -
+    // then keep its ready/pin state
+    bool early = bt_conn == d->conn_handle;
+    bt_conn = d->conn_handle;
+    if (!early) {
+      bt_conn_t = millis();
+      bt_ready = false;
+      bt_pin_ok = false;
+    }
+    bt_adv = false;                              // advertising stops by itself once connected
+    bt_seq = bt_seq + 1;
+    DLog.printf("[bt] connect %u from %s\n", (unsigned)d->conn_handle, bt_addr_str(d->peer_ota_addr));
   }
+  void onDisconnect(BLEServer *, ble_gap_conn_desc *d) override {
+    if (d->conn_handle == bt_conn) { bt_conn = BT_NONE; bt_ready = false; }
+    bt_pin_ok = false;                           // on reconnect the encryption event can arrive before onConnect
+    bt_adv = false;
+    bt_seq = bt_seq + 1;
+    DLog.printf("[bt] disconnect %u\n", (unsigned)d->conn_handle);
+  }
+};
+
+class BtSecCb : public BLESecurityCallbacks {
+  uint32_t onPassKeyRequest() override { return 0; }
+  void onPassKeyNotify(uint32_t) override {}
+  bool onSecurityRequest() override { return true; }
+  // Numeric comparison (runs in the NimBLE host task): only inside the pairing window, waits for a tap
+  // on the knob screen (= yes). Outside the window = reject
+  bool onConfirmPIN(uint32_t pin) override {
+    if (bt_pair_slot < 0 || (int32_t)(bt_pair_until - millis()) <= 0) {
+      DLog.println("[bt] pairing request outside window -> reject");
+      return false;
+    }
+    bt_pin = pin;
+    bt_pin_st = 1;
+    bt_seq = bt_seq + 1;
+    DLog.printf("[bt] numeric compare %06lu - waiting for tap\n", (unsigned long)pin);
+    for (uint32_t t0 = millis(); bt_pin_st == 1 && millis() - t0 < BT_PIN_WAIT_MS; ) vTaskDelay(pdMS_TO_TICKS(50));
+    bool yes = bt_pin_st == 2;
+    bt_pin_st = 0;
+    bt_seq = bt_seq + 1;
+    if (yes) bt_pin_ok = true;
+    DLog.printf("[bt] numeric compare %s\n", yes ? "yes" : "no/timeout");
+    return yes;
+  }
+  // Encryption done (new pairing or a bonded host reconnecting). Check the identity address against the slot
+  void onAuthenticationComplete(ble_gap_conn_desc *d) override {
+    // Encryption before onConnect (bonded reconnect): take the handle now so bt_drop() can act at once
+    // (otherwise a wrong-slot host would stay connected until BT_ENC_TIMEOUT_MS, again and again).
+    // Only if the link is still alive (a late event for a dead handle would block advertising forever)
+    if (bt_conn == BT_NONE) {
+      ble_gap_conn_desc cd;
+      if (ble_gap_conn_find(d->conn_handle, &cd) == 0) {
+        bt_conn = d->conn_handle;
+        bt_conn_t = millis();
+        bt_ready = false;
+        bt_adv = false;
+        DLog.printf("[bt] early encryption on %u - handle taken\n", (unsigned)d->conn_handle);
+      }
+    }
+    if (!d->sec_state.encrypted) { DLog.println("[bt] encryption failed"); bt_drop("not encrypted"); return; }
+    ble_addr_t id = d->peer_id_addr;
+    DLog.printf("[bt] encrypted %s (ota %s) bonded %d new %d\n", bt_addr_str(id), bt_addr_str(d->peer_ota_addr),
+                (int)d->sec_state.bonded, (int)bt_pin_ok);
+    if (bt_pin_ok && bt_pair_slot >= 0) {        // just paired via numeric comparison -> loop stores it in the slot
+      bt_new_addr = id;
+      bt_new = true;
+      bt_seq = bt_seq + 1;
+      return;
+    }
+    if (bt_pair_slot >= 0) { bt_drop("pairing window - not the new device"); return; }
+    portENTER_CRITICAL(&bt_mux);
+    ble_addr_t want = bt_addr[bt_sel];
+    portEXIT_CRITICAL(&bt_mux);
+    if (want.type != 0xFF && bt_addr_eq(want, id)) {
+      bt_ready = true; bt_seq = bt_seq + 1;
+      DLog.printf("[bt] ready slot %d (%lums after connect)\n", bt_sel, (unsigned long)(millis() - bt_conn_t));
+    }
+    else bt_drop("not the selected slot");
+  }
+};
+
+// ---------- GATT table (HID, battery, device info) - registered with NimBLE directly ----------
+// The core's BLEHIDDevice does not work here: the NimBLE BLEService::addCharacteristic silently drops a second
+// characteristic with the same UUID (0x2A4D report) -> the wheel report has no handle, the host only subscribes
+// to the consumer report, and notifying the wheel asserts. The library only handles connection, security, advertising
+enum BtAttr : uintptr_t { A_MAP = 1, A_INFO, A_CTRL, A_PROTO, A_REP_CC, A_REP_WHEEL, A_REF_CC, A_REF_WHEEL, A_BAT, A_MANU, A_PNP };
+static uint16_t bt_h_cc = 0, bt_h_wheel = 0, bt_h_bat = 0;     // value handles (filled in by ble_gatts_start)
+static uint8_t bt_v_cc[2], bt_v_wheel[5];                     // last report sent (what the host reads)
+static uint8_t bt_proto = 1;                                  // Protocol Mode: 1 = Report
+static uint8_t bt_bat_level = 100;
+static const uint8_t BT_HID_INFO[4] = {0x11, 0x01, 0x00, 0x02};   // bcdHID 1.11, country 0, flags NormallyConnectable
+static const uint8_t BT_REF_CC[2] = {BT_RID_CONSUMER, 0x01};       // Report Reference: ID, 1 = Input
+static const uint8_t BT_REF_WHEEL[2] = {BT_RID_WHEEL, 0x01};
+static const uint8_t BT_PNP[7] = {0x02, 0x3A, 0x30, 0x17, 0x8D, 0x00, 0x01};   // USB-IF source, VID 303A (Espressif), PID 8D17, 1.00 (little endian)
+static const char BT_MANU[] = "DIY";
+
+static int bt_gatt_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+  uintptr_t k = (uintptr_t)arg;
+  if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR || ctxt->op == BLE_GATT_ACCESS_OP_READ_DSC) {
+    const void *p = NULL;
+    uint16_t n = 0;
+    switch (k) {
+      case A_MAP:       p = BT_REPORT_MAP; n = sizeof(BT_REPORT_MAP); break;
+      case A_INFO:      p = BT_HID_INFO;   n = sizeof(BT_HID_INFO); break;
+      case A_PROTO:     p = &bt_proto;     n = 1; break;
+      case A_REP_CC:    p = bt_v_cc;       n = sizeof(bt_v_cc); break;
+      case A_REP_WHEEL: p = bt_v_wheel;    n = sizeof(bt_v_wheel); break;
+      case A_REF_CC:    p = BT_REF_CC;     n = 2; break;
+      case A_REF_WHEEL: p = BT_REF_WHEEL;  n = 2; break;
+      case A_BAT:       p = &bt_bat_level; n = 1; break;
+      case A_MANU:      p = BT_MANU;       n = sizeof(BT_MANU) - 1; break;
+      case A_PNP:       p = BT_PNP;        n = sizeof(BT_PNP); break;
+      default: return BLE_ATT_ERR_UNLIKELY;
+    }
+    return os_mbuf_append(ctxt->om, p, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  }
+  if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
+    if (k == A_PROTO && OS_MBUF_PKTLEN(ctxt->om) >= 1) os_mbuf_copydata(ctxt->om, 0, 1, &bt_proto);
+    return 0;                                    // Control Point (suspend / exit suspend): accepted and ignored
+  }
+  return BLE_ATT_ERR_UNLIKELY;
+}
+
+static const ble_uuid16_t U_HID = BLE_UUID16_INIT(0x1812), U_BAS = BLE_UUID16_INIT(0x180F), U_DIS = BLE_UUID16_INIT(0x180A);
+static const ble_uuid16_t U_MAP = BLE_UUID16_INIT(0x2A4B), U_INFO = BLE_UUID16_INIT(0x2A4A), U_CTRL = BLE_UUID16_INIT(0x2A4C),
+                          U_PROTO = BLE_UUID16_INIT(0x2A4E), U_REP = BLE_UUID16_INIT(0x2A4D), U_REF = BLE_UUID16_INIT(0x2908),
+                          U_BAT = BLE_UUID16_INIT(0x2A19), U_MANU = BLE_UUID16_INIT(0x2A29), U_PNP = BLE_UUID16_INIT(0x2A50);
+
+static ble_gatt_dsc_def bt_dsc_cc[] = {{(ble_uuid_t *)&U_REF, BLE_ATT_F_READ, 0, bt_gatt_access, (void *)A_REF_CC}, {}};
+static ble_gatt_dsc_def bt_dsc_wheel[] = {{(ble_uuid_t *)&U_REF, BLE_ATT_F_READ, 0, bt_gatt_access, (void *)A_REF_WHEEL}, {}};
+
+static ble_gatt_chr_def bt_chr_hid[7];
+static ble_gatt_chr_def bt_chr_bas[2];
+static ble_gatt_chr_def bt_chr_dis[3];
+static ble_gatt_svc_def bt_svcs[4];
+
+static void bt_chr(ble_gatt_chr_def &c, const ble_uuid16_t &u, uintptr_t k, ble_gatt_chr_flags f, uint16_t *vh = NULL, ble_gatt_dsc_def *d = NULL) {
+  c = {};
+  c.uuid = (const ble_uuid_t *)&u;
+  c.access_cb = bt_gatt_access;
+  c.arg = (void *)k;
+  c.descriptors = d;
+  c.flags = f;
+  c.val_handle = vh;
+}
+
+static int bt_gatt_register() {
+  bt_chr(bt_chr_hid[0], U_MAP, A_MAP, BLE_GATT_CHR_F_READ);
+  bt_chr(bt_chr_hid[1], U_INFO, A_INFO, BLE_GATT_CHR_F_READ);
+  bt_chr(bt_chr_hid[2], U_CTRL, A_CTRL, BLE_GATT_CHR_F_WRITE_NO_RSP);
+  bt_chr(bt_chr_hid[3], U_PROTO, A_PROTO, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE_NO_RSP);
+  bt_chr(bt_chr_hid[4], U_REP, A_REP_CC, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, &bt_h_cc, bt_dsc_cc);
+  bt_chr(bt_chr_hid[5], U_REP, A_REP_WHEEL, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, &bt_h_wheel, bt_dsc_wheel);
+  bt_chr_hid[6] = {};
+  bt_chr(bt_chr_bas[0], U_BAT, A_BAT, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, &bt_h_bat);
+  bt_chr_bas[1] = {};
+  bt_chr(bt_chr_dis[0], U_MANU, A_MANU, BLE_GATT_CHR_F_READ);
+  bt_chr(bt_chr_dis[1], U_PNP, A_PNP, BLE_GATT_CHR_F_READ);
+  bt_chr_dis[2] = {};
+  bt_svcs[0] = {}; bt_svcs[0].type = BLE_GATT_SVC_TYPE_PRIMARY; bt_svcs[0].uuid = (const ble_uuid_t *)&U_DIS; bt_svcs[0].characteristics = bt_chr_dis;
+  bt_svcs[1] = {}; bt_svcs[1].type = BLE_GATT_SVC_TYPE_PRIMARY; bt_svcs[1].uuid = (const ble_uuid_t *)&U_BAS; bt_svcs[1].characteristics = bt_chr_bas;
+  bt_svcs[2] = {}; bt_svcs[2].type = BLE_GATT_SVC_TYPE_PRIMARY; bt_svcs[2].uuid = (const ble_uuid_t *)&U_HID; bt_svcs[2].characteristics = bt_chr_hid;
+  bt_svcs[3] = {};
+  int rc = ble_gatts_count_cfg(bt_svcs);
+  if (rc == 0) rc = ble_gatts_add_svcs(bt_svcs);
+  return rc;
+}
+
+// Subscriptions (CCCD) - did the host turn on report notifications (GAP event listener, separate from the library)
+static volatile uint16_t bt_sub_cc = 0, bt_sub_wheel = 0;
+static struct ble_gap_event_listener bt_gap_listener;
+static int bt_gap_event(struct ble_gap_event *ev, void *) {
+  if (ev->type == BLE_GAP_EVENT_SUBSCRIBE) {
+    uint16_t h = ev->subscribe.attr_handle, v = ev->subscribe.cur_notify;
+    if (h == bt_h_cc) bt_sub_cc = v;
+    else if (h == bt_h_wheel) bt_sub_wheel = v;
+    DLog.printf("[bt] subscribe handle %u = %u (%s)\n", (unsigned)h, (unsigned)v,
+                h == bt_h_cc ? "consumer" : h == bt_h_wheel ? "wheel" : h == bt_h_bat ? "battery" : "other");
+  }
+  return 0;
+}
+
+// Is this address in the NimBLE bond store (only valid once the host is up)
+static bool bt_bonded(const ble_addr_t &a) {
+  ble_addr_t peers[8];
+  int n = 0;
+  if (ble_store_util_bonded_peers(peers, &n, 8)) return false;
+  for (int i = 0; i < n; i++) if (bt_addr_eq(peers[i], a)) return true;
+  return false;
+}
+
+static void bt_slot_save(int s) {
+  char k[4] = {'b', 't', (char)('0' + s), 0};
+  if (bt_addr[s].type == 0xFF) prefs.remove(k);
+  else prefs.putBytes(k, &bt_addr[s], sizeof(ble_addr_t));
+}
+
+static void bt_slots_load() {
+  for (int s = 0; s < BT_SLOTS; s++) {
+    char k[4] = {'b', 't', (char)('0' + s), 0};
+    if (prefs.getBytes(k, &bt_addr[s], sizeof(ble_addr_t)) != sizeof(ble_addr_t)) bt_addr[s].type = 0xFF;
+    bt_slot_ok[s] = bt_addr[s].type != 0xFF;
+  }
+  int sel = prefs.getUChar("bt_sel", 0);
+  bt_sel = sel < BT_SLOTS ? sel : 0;
+}
+
+// Re-check slot state for the screen. Once the host is up, match the real bond store
+// (e.g. the host re-paired and the old bond was deleted -> empty slot)
+static void bt_slots_refresh() {
+  for (int s = 0; s < BT_SLOTS; s++) {
+    bool used = bt_addr[s].type != 0xFF;
+    if (used && bt_up && !bt_bonded(bt_addr[s])) {
+      DLog.printf("[bt] slot %d %s has no bond -> empty\n", s, bt_addr_str(bt_addr[s]));
+      portENTER_CRITICAL(&bt_mux);
+      bt_addr[s].type = 0xFF;
+      portEXIT_CRITICAL(&bt_mux);
+      bt_slot_save(s);
+      used = false;
+    }
+    bt_slot_ok[s] = used;
+  }
+}
+
+static void bt_init() {
+  if (bt_inited) return;
+  bt_inited = true;
+  DLog.printf("[bt] init (internal free %u largest %u, psram free %u)\n",
+              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  Serial.flush();
+  if (!BLEDevice::init(BT_NAME) || !BLEDevice::getInitialized()) {   // on failure carry on without BLE (no reboot loop)
+    DLog.printf("[bt] init FAILED - BLE off (mem released %d, ctrl status %d, internal free %u largest %u)\n",
+                (int)btMemReleased(BT_MODE_BLE), (int)esp_bt_controller_get_status(),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    bt_pair_slot = -1;
+    return;                                      // bt_inited stays true (no retry), bt_up false = nothing is sent
+  }
+  BLESecurity *sec = new BLESecurity();
+  sec->setCapability(ESP_IO_CAP_IO);                     // DisplayYesNo -> numeric comparison (no Just Works: MITM required)
+  sec->setAuthenticationMode(true, true, true);          // bonding, MITM, Secure Connections
+  sec->setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+  sec->setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);   // get the host's IRK -> RPA resolves to its identity address
+  BLESecurity::setForceAuthentication(true);             // request security right after connecting
+  BLEDevice::setSecurityCallbacks(new BtSecCb());
+  BLEServer *srv = BLEDevice::createServer();
+  srv->setCallbacks(new BtServerCb());
+  srv->advertiseOnDisconnect(false);                     // bt_loop decides when to advertise
+  int rc = bt_gatt_register();                           // after createServer reset the GATT table, before start
+  if (rc) { DLog.printf("[bt] gatt register FAILED rc %d - BLE off\n", rc); bt_pair_slot = -1; return; }
+  srv->start();                                          // ble_gatts_start -> handles filled in
+  ble_gap_event_listener_register(&bt_gap_listener, bt_gap_event, NULL);
+  BLEAdvertising *adv = BLEDevice::getAdvertising();
+  adv->setAppearance(HID_MOUSE);
+  adv->addServiceUUID(BLEUUID((uint16_t)0x1812));
+  adv->setScanResponse(true);
+  DLog.printf("[bt] report handles cc %u wheel %u bat %u\n", (unsigned)bt_h_cc, (unsigned)bt_h_wheel, (unsigned)bt_h_bat);
+  bt_up = bt_h_cc && bt_h_wheel;
+  if (!bt_up) { DLog.println("[bt] report handles missing - BLE off"); bt_pair_slot = -1; return; }
+  bt_slots_refresh();
+  bt_seq = bt_seq + 1;
+}
+
+static void bt_adv_set(bool on) {
+  if (on == bt_adv || !bt_up) return;
+  bt_adv = on;
+  if (on) BLEDevice::startAdvertising();
+  else BLEDevice::stopAdvertising();
+  DLog.printf("[bt] advertising %s\n", on ? "on" : "off");
+}
+
+// Send: update the report value and notify through NimBLE (only when bt_ready = encrypted link to the selected slot)
+static bool bt_notify(uint16_t h, uint8_t *v, const uint8_t *r, uint16_t n) {
+  uint16_t conn = bt_conn;
+  if (!bt_ready || !bt_up || !h || conn == BT_NONE) return false;
+  memcpy(v, r, n);
+  struct os_mbuf *om = ble_hs_mbuf_from_flat(r, n);
+  if (!om) return false;
+  int rc = ble_gatts_notify_custom(conn, h, om);  // NimBLE takes om on success and failure
+  if (rc) DLog.printf("[bt] notify rc %d\n", rc);
+  return rc == 0;
+}
+
+static bool bt_send_cc(uint16_t usage) {
+  uint8_t r[2] = {(uint8_t)usage, (uint8_t)(usage >> 8)};
+  return bt_notify(bt_h_cc, bt_v_cc, r, sizeof r);
+}
+
+static bool bt_send_wheel(int8_t wheel, int8_t pan) {
+  uint8_t r[5] = {0, 0, 0, (uint8_t)wheel, (uint8_t)pan};
+  return bt_notify(bt_h_wheel, bt_v_wheel, r, sizeof r);
+}
+
+// Battery level (HOGP battery service - Windows shows it as % in the Bluetooth list). Rough guess from the
+// voltage (3.5 V = 0 %, 4.15 V = 100 %), 100 on USB power. There is no fuel gauge chip, so the knob
+// screen shows only the voltage, never a %
+static void bt_battery(int32_t mv, bool usb_power) {
+  static int last = -1;
+  if (!bt_up) return;
+  int pct = usb_power ? 100 : (int)((mv - 3500) * 100 / (4150 - 3500));
+  pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+  if (pct == last) return;
+  last = pct;
+  bt_bat_level = (uint8_t)pct;
+  ble_gatts_chr_updated(bt_h_bat);              // notifies subscribed hosts only (NimBLE checks the CCCD)
+}
+
+// ---------- USB HID ----------
+// Nothing is sent over USB while the PC is not holding the link (SendReport would block the UI) -> then over
+// BLE if the selected host is connected
+static bool usb_fake_off = false;                // test (serial 'u'): act as if USB were unplugged, to try the BLE path with a log
+static bool usb_live() { return (bool)USB && !usb_suspended && !usb_fake_off; }
+static bool hid_send(uint16_t key, int times = 1) {
+  if (usb_live()) {
+    for (int i = 0; i < times; i++) {
+      Consumer.press(key);
+      Consumer.release();
+    }
+    return true;
+  }
+  if (!bt_ready) return false;
+  for (int i = 0; i < times; i++) { bt_send_cc(key); bt_send_cc(0); }
   return true;
+}
+
+// PC agent alive: when the last output report arrived (loop reads and writes it). The content is ignored
+static uint32_t agent_seen_t = 0;
+static bool agent_alive() { return agent_seen_t && millis() - agent_seen_t < AGENT_ALIVE_MS; }
+
+// Radial events: USB only - unlike hid_send, never over BLE. Called from hand actions only
+static uint8_t agent_seq = 0;
+static bool agent_send(uint8_t ev, int8_t delta) {
+  if (!usb_live()) return false;
+  uint8_t r[4] = {ev, (uint8_t)delta, ++agent_seq, AGENT_PROTO_VER};   // the core pads it to one 63-byte report
+  return AgentHID.write(r, sizeof r) == sizeof r;
 }
 
 // ---------- HTTP mode (KNOB_WIFI) ----------
@@ -387,7 +913,7 @@ static bool http_post(const String &body) {
   }
   http.end();
   http_code = code;
-  Serial.printf("[http] %s -> %d\n", body.c_str(), code);
+  DLog.printf("[http] %s -> %d\n", body.c_str(), code);
   return code >= 200 && code < 300;
 }
 
@@ -399,12 +925,12 @@ static void http_task(void *) {
     d = http_pending; http_pending = 0;
     tap = http_tap_req; http_tap_req = false;
     portEXIT_CRITICAL(&http_mux);
-    if (tap) { http_post("{\"event\":\"tap\"}"); http_seq++; }
+    if (tap) { http_post("{\"event\":\"tap\"}"); http_seq = http_seq + 1; }
     if (d) {
       if (d > HTTP_DELTA_MAX) d = HTTP_DELTA_MAX;
       if (d < -HTTP_DELTA_MAX) d = -HTTP_DELTA_MAX;
       http_post("{\"event\":\"turn\",\"delta\":" + String(d) + "}");
-      http_seq++;
+      http_seq = http_seq + 1;
     }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
@@ -427,15 +953,19 @@ static float accel_factor(int n) {
 
 // Wheel only: x, y = 0, no buttons. Clockwise (+) = down (vertical) / right (horizontal).
 // With the host's Resolution Multiplier on, one notch = WHEEL_HIRES units (keeps the fraction of the
-// acceleration factor); otherwise whole notches and the fraction carries over to the next detent
+// acceleration factor); otherwise whole notches and the fraction carries over to the next detent.
+// Over BLE: no high resolution (whole notches)
 static bool scroll_send(int steps) {
-  if (!USB) return false;
+  bool usb = usb_live();
+  if (!usb && !bt_ready) return false;
   static float frac = 0;
   static int last_dir = 0;
   int dir = steps > 0 ? 1 : -1, n = steps * dir;
   if (dir != last_dir) { frac = 0; last_dir = dir; }
-  bool hi = Wheel.hires(scroll_h);
-  float units = n * accel_factor(n) * SCROLL_FINE * (scroll_h ? SCROLL_H_PER_STEP : SCROLL_V_PER_STEP) * (hi ? WHEEL_HIRES : 1) + frac;
+  bool hi = usb && Wheel.hires(scroll_h);
+  float af = accel_factor(n);                          // always record history so turning accel back on starts clean
+  if (!scroll_accel) af = 1.0f;
+  float units = n * af * SCROLL_FINE * (scroll_h ? SCROLL_H_PER_STEP : SCROLL_V_PER_STEP) * (hi ? WHEEL_HIRES : 1) + frac;
   int u = (int)units;
   frac = units - u;
   bool ok = true;
@@ -443,13 +973,14 @@ static bool scroll_send(int steps) {
     int c = u > 127 ? 127 : u;
     u -= c;
     int8_t v = (int8_t)(c * dir);
-    ok &= scroll_h ? Wheel.send(0, v) : Wheel.send(-v, 0);   // HID wheel + = up, AC Pan + = right
+    if (usb) ok &= scroll_h ? Wheel.send(0, v) : Wheel.send(-v, 0);   // HID wheel + = up, AC Pan + = right
+    else     ok &= scroll_h ? bt_send_wheel(0, v) : bt_send_wheel(-v, 0);
   }
   return ok;
 }
 
 // ---------- Bottom LED ring (WS2812 via RMT at 10 MHz = 0.1 us ticks) ----------
-// Priority: turn flash (mode colour) > timer done (blink) > timer remaining > dim mode colour
+// Priority: Toy spin (moving dot) > turn flash (mode colour) > timer done (blink) > timer remaining > dim mode colour
 static rmt_data_t led_buf[LED_N * 24];
 static bool led_ok = false;
 static uint32_t led_flash_t0 = 0;
@@ -457,10 +988,60 @@ static bool led_anim = false;
 static uint32_t led_cols[LED_N], led_prev[LED_N];
 static bool led_prev_ok = false;
 
+// ---------- Toy ----------
+// Sends nothing. Slow = counter-clockwise / clockwise clicks (effect and ring/LED colour per direction).
+// Flick and let go = spinning top: a "virtual knob" keeps going at the release speed with a tick and a moving LED
+// dot per detent, slowing down steadily. Tap = stop at once. Speed = detents in the last 250 ms (very fast turns
+// give pulses too short to count, so ignored pulses count too). A serial summary line after each run (tuning)
+static int32_t toy_count = 0;
+static uint32_t toy_run_t0 = 0, toy_run_last = 0;
+static int toy_run_steps = 0, toy_run_ign = 0, toy_run_minlow = 9999, toy_run_mingap = 9999;
+static float toy_run_peak = 0;                  // highest detents/s in a 250 ms window
+static uint32_t toy_win_t[32]; static uint8_t toy_win_n[32]; static uint8_t toy_win_w = 0;
+static uint32_t toy_last_step = 0;              // last detent (ignored pulses too), 0 = release already handled
+static float toy_last_sps = 0;
+static int toy_last_dir = 1;
+// spinning top
+static bool spin_on = false;
+static float spin_w = 0, spin_pos = 0, spin_decel = 0;   // detents/s, detents passed (fraction), detents/s^2
+static int spin_dir = 1, spin_tick = 0;
+static uint32_t spin_t0 = 0, spin_t_last = 0, spin_end_t = 0;
+static float spin_end_pos = 0;
+
+static void toy_mark(int n, uint32_t t, int dir) {   // add n detents to the speed window (loop only)
+  toy_win_t[toy_win_w & 31] = t; toy_win_n[toy_win_w & 31] = (uint8_t)n; toy_win_w++;
+  int win = 0;
+  for (int i = 0; i < 32; i++) if (toy_win_n[i] && t - toy_win_t[i] < 250) win += toy_win_n[i];
+  toy_last_sps = win * 4.0f;
+  toy_last_step = t ? t : 1;
+  toy_last_dir = dir;
+  if (toy_last_sps > toy_run_peak) toy_run_peak = toy_last_sps;
+}
+
+// Length cap: from now (start or last push) the top stops within the cap - slow down faster if needed
+static void spin_set_decel(uint32_t now) {
+  bool batt = !usb_ok_now && now > USB_GRACE_MS;
+  uint32_t cap = batt ? TOY_SPIN_BATT_MS : TOY_SPIN_MAX_MS;
+  spin_decel = TOY_SPIN_DECEL;
+  if (spin_w / spin_decel * 1000.0f > cap) spin_decel = spin_w * 1000.0f / cap;
+}
+
+static void toy_spin_stop(const char *why) {
+  if (!spin_on) return;
+  spin_on = false;
+  spin_end_t = millis(); spin_end_pos = spin_pos;
+  DLog.printf("[toy] spin end (%s) %lums %d ticks\n", why, (unsigned long)(spin_end_t - spin_t0), spin_tick);
+}
+
 static uint32_t mode_color(int m) {
-  if (MODES[m].kind == MODE_PC_VOLUME) return RING_PC_FLASH;
-  if (MODES[m].kind == MODE_TIMER) return RING_TIMER_FLASH;
-  if (MODES[m].kind == MODE_HTTP) return RING_HTTP_FLASH;
+  ModeKind k = MODES[m].kind;
+  if (k == MODE_PC_VOLUME) return RING_PC_FLASH;
+  if (k == MODE_TIMER) return RING_TIMER_FLASH;
+  if (k == MODE_TOY) return RING_TOY_FLASH;
+  if (k == MODE_BT) return RING_BT_FLASH;
+  if (k == MODE_AGENT) return RING_AGENT_FLASH;
+  if (k == MODE_HTTP) return RING_HTTP_FLASH;
+  if (scroll_media) return RING_MEDIA_FLASH;
   return scroll_h ? RING_SCROLL_H_FLASH : RING_SCROLL_V_FLASH;
 }
 
@@ -503,11 +1084,25 @@ static void led_tick() {
   uint32_t now = millis();
   if (now - last < 10) return;
   last = now;
-  bool timer_mode = !menu && MODES[cur_mode].kind == MODE_TIMER;
+  bool timer_mode = !menu && cur_kind() == MODE_TIMER;
+  bool toy_mode = !menu && cur_kind() == MODE_TOY;
   if (led_anim && now - led_flash_t0 >= LED_FADE_MS) led_anim = false;
-  if (led_anim && !timer_mode) {                                     // turn flash (timer mode shows remaining LEDs instead)
+  bool spin_fading = toy_mode && !spin_on && spin_end_t && now - spin_end_t < LED_FADE_MS;
+  if (toy_mode && (spin_on || spin_fading)) {                        // spinning top: a dot + tail goes round, fades where it stops
+    float pos = spin_on ? spin_pos : spin_end_pos;
+    float f = spin_on ? 1.0f : 1.0f - (float)(now - spin_end_t) / LED_FADE_MS;
+    uint32_t col = spin_dir < 0 ? TOY_LEFT_COL : TOY_RIGHT_COL;
+    int head = ((int)(pos * LED_N / TOY_STEPS_PER_REV) % LED_N) * spin_dir;   // flip the sign if it runs the wrong way on yours
+    head = ((head % LED_N) + LED_N) % LED_N;
+    led_fill(scale_rgb(TOY_RIGHT_COL, spin_on ? LED_DIM_PCT / 2 : (int)(LED_DIM_PCT * (1 - f))));
+    for (int k = 0; k < 3; k++) {
+      int i = ((head - k * spin_dir) % LED_N + LED_N) % LED_N;
+      led_cols[i] = scale_rgb(col, (int)((TOY_SPIN_LED_PCT >> k) * f));
+    }
+  } else if (led_anim && !timer_mode) {                              // turn flash (timer mode shows remaining LEDs instead)
     float f = 1.0f - (float)(now - led_flash_t0) / LED_FADE_MS;      // ease-out
-    led_fill(scale_rgb(mode_color(menu ? menu_sel : cur_mode), LED_DIM_PCT + (int)((LED_FLASH_PCT - LED_DIM_PCT) * f * f)));
+    uint32_t c = toy_mode ? (toy_last_dir < 0 ? TOY_LEFT_COL : TOY_RIGHT_COL) : mode_color(menu ? menu_sel : cur_mode);
+    led_fill(scale_rgb(c, LED_DIM_PCT + (int)((LED_FLASH_PCT - LED_DIM_PCT) * f * f)));
   } else if (timer_st == T_DONE) {                                   // timer done: blink
     led_fill((now / 400) % 2 ? scale_rgb(RING_TIMER_FLASH, LED_FLASH_PCT) : 0);
   } else if (timer_st == T_RUN || timer_st == T_PAUSE || (timer_mode && timer_set_min > 0)) {
@@ -544,12 +1139,16 @@ static void ring_flash(int dir) {        // +1 clockwise (right half), -1 counte
   led_flash();                               // bottom LED ring flashes too
 }
 
-// Show the current mode: name at the top, centre icon, ring colours, mute button
+// Show the current mode: name at the top, centre icon, ring colours, buttons
 static void apply_mode() {
-  ModeKind kind = MODES[cur_mode].kind;
-  bool pc = kind == MODE_PC_VOLUME, timer = kind == MODE_TIMER, net = kind == MODE_HTTP;
-  uint32_t mc = pc ? RING_PC_MAIN  : timer ? RING_TIMER_MAIN  : net ? RING_HTTP_MAIN  : scroll_h ? RING_SCROLL_H_MAIN  : RING_SCROLL_V_MAIN;
-  uint32_t fc = pc ? RING_PC_FLASH : timer ? RING_TIMER_FLASH : net ? RING_HTTP_FLASH : scroll_h ? RING_SCROLL_H_FLASH : RING_SCROLL_V_FLASH;
+  ModeKind kind = cur_kind();
+  bool scr_mode = MODES[cur_mode].kind == MODE_SCROLL;   // Scroll mode (scroll | media pages)
+  bool pc = kind == MODE_PC_VOLUME, timer = kind == MODE_TIMER, net = kind == MODE_HTTP, toy = kind == MODE_TOY;
+  bool bt = kind == MODE_BT, media = kind == MODE_MEDIA, agent = kind == MODE_AGENT;
+  uint32_t mc = pc ? RING_PC_MAIN  : timer ? RING_TIMER_MAIN  : net ? RING_HTTP_MAIN  : toy ? RING_TOY_MAIN  : bt ? RING_BT_MAIN
+              : media ? RING_MEDIA_MAIN  : agent ? RING_AGENT_MAIN  : scroll_h ? RING_SCROLL_H_MAIN  : RING_SCROLL_V_MAIN;
+  uint32_t fc = pc ? RING_PC_FLASH : timer ? RING_TIMER_FLASH : net ? RING_HTTP_FLASH : toy ? RING_TOY_FLASH : bt ? RING_BT_FLASH
+              : media ? RING_MEDIA_FLASH : agent ? RING_AGENT_FLASH : scroll_h ? RING_SCROLL_H_FLASH : RING_SCROLL_V_FLASH;
   lv_obj_set_style_arc_color(arc, lv_color_hex(mc), LV_PART_MAIN);
   lv_obj_set_style_arc_color(arc, lv_color_hex(fc), LV_PART_INDICATOR);
 
@@ -572,17 +1171,47 @@ static void apply_mode() {
     live = true;
     lv_label_set_text_fmt(target, "%s%s", MODES[cur_mode].name,
                           timer_st == T_PAUSE ? " (paused)" : timer_st == T_DONE ? " (done)" : "");
+  } else if (toy) {                           // quiet screen - name and icon only
+    live = true;
+    lv_label_set_text(target, MODES[cur_mode].name);
+  } else if (bt) {                            // top = slot being viewed (white if paired), status line below
+    live = bt_slot_ok[bt_view];
+    lv_label_set_text(target, BT_SLOT_NAMES[bt_view]);
+  } else if (agent) {                         // USB only. Grey while the PC agent is not listening
+    bool alive = agent_alive();
+    live = usb_ok_now && alive;
+    lv_label_set_text_fmt(target, "%s%s", MODES[cur_mode].name, !usb_ok_now ? " (USB off)" : !alive ? " (no agent)" : "");
   } else {
-    live = usb_ok_now;
-    if (pc) lv_label_set_text_fmt(target, "%s%s", MODES[cur_mode].name, usb_ok_now ? "" : " (USB off)");
-    else    lv_label_set_text_fmt(target, "%s %s%s", MODES[cur_mode].name, axis, usb_ok_now ? "" : " (USB off)");
+    // USB first, otherwise the selected BLE host ("BT" when connected, grey "(BT ...)" while waiting for it)
+    live = usb_ok_now || bt_ready;
+    const char *via = usb_ok_now ? "" : bt_ready ? "  BT" : bt_slot_ok[bt_sel] ? " (BT ...)" : " (USB off)";
+    if (pc)         lv_label_set_text_fmt(target, "%s%s", MODES[cur_mode].name, via);
+    else if (media) lv_label_set_text_fmt(target, "Media%s", via);
+    else            lv_label_set_text_fmt(target, "%s %s%s", MODES[cur_mode].name, axis, via);
   }
   lv_obj_set_style_text_color(target, live ? lv_color_white() : lv_color_hex(0x5a5a5a), 0);
+
+  if (bt) {
+    const char *s;
+    if (bt_pair_slot == bt_view)       s = "pairing...  tap = cancel\nadd \"" BT_NAME "\" on the device";
+    else if (!bt_slot_ok[bt_view])     s = "empty  -  tap = pair";
+    else if (bt_view != (int)bt_sel)   s = "tap = use this";
+    else if (bt_ready)                 s = "connected";
+    else if (usb_ok_now)               s = "selected (USB on)";
+    else                               s = "selected - waiting";
+    lv_label_set_text_fmt(bt_status, "%d / %d   %s", bt_view + 1, BT_SLOTS, s);
+    lv_obj_remove_flag(bt_status, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(bt_status, LV_OBJ_FLAG_HIDDEN);
+  }
+  if (bt && bt_slot_ok[bt_view] && bt_pair_slot != bt_view) lv_obj_remove_flag(forget_btn, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(forget_btn, LV_OBJ_FLAG_HIDDEN);
 
   // Timer mode shows the remaining time instead of an icon (timer_show refreshes it)
   if (timer) { lv_obj_add_flag(icon, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(tlabel, LV_OBJ_FLAG_HIDDEN); }
   else       { lv_obj_remove_flag(icon, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(tlabel, LV_OBJ_FLAG_HIDDEN); }
-  lv_label_set_text(icon, pc ? LV_SYMBOL_VOLUME_MAX : net ? LV_SYMBOL_WIFI : axis);
+  lv_label_set_text(icon, pc ? LV_SYMBOL_VOLUME_MAX : net ? LV_SYMBOL_WIFI : toy ? LV_SYMBOL_LOOP : bt ? LV_SYMBOL_BLUETOOTH
+                          : media ? LV_SYMBOL_PREV LV_SYMBOL_NEXT : agent ? LV_SYMBOL_LIST : axis);
   lv_obj_set_style_text_color(icon, lv_color_hex(pc ? 0xFFFFFF : fc), 0);
   lv_obj_update_layout(icon);
   lv_obj_set_style_transform_pivot_x(icon, lv_obj_get_width(icon) / 2, 0);
@@ -590,6 +1219,24 @@ static void apply_mode() {
 
   if (pc) lv_obj_remove_flag(mute_btn, LV_OBJ_FLAG_HIDDEN);
   else    lv_obj_add_flag(mute_btn, LV_OBJ_FLAG_HIDDEN);
+  // Page dots (left = scroll, right = media)
+  if (scr_mode) {
+    lv_obj_set_style_bg_color(page_dot[0], lv_color_hex(!scroll_media ? PAGE_DOT_ON : PAGE_DOT_OFF), 0);
+    lv_obj_set_style_bg_color(page_dot[1], lv_color_hex(scroll_media ? PAGE_DOT_ON : PAGE_DOT_OFF), 0);
+    lv_obj_remove_flag(page_dot[0], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(page_dot[1], LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(page_dot[0], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(page_dot[1], LV_OBJ_FLAG_HIDDEN);
+  }
+  // Accel button (scroll page only): on = mode colour, off = grey
+  if (kind == MODE_SCROLL) {
+    lv_obj_set_style_text_color(accel_lbl, lv_color_hex(scroll_accel ? fc : 0x5a5a5a), 0);
+    lv_label_set_text(accel_lbl, scroll_accel ? "accel" : "fine");
+    lv_obj_remove_flag(accel_btn, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(accel_btn, LV_OBJ_FLAG_HIDDEN);
+  }
 }
 
 // Timer remaining mm:ss (dim when paused)
@@ -607,14 +1254,14 @@ static bool tap_clears_alert() {
     timer_st = T_IDLE;
     apply_mode();
     timer_show();
-    Serial.println("[timer] done -> stop");
+    DLog.println("[timer] done -> stop");
     return true;
   }
   return false;
 }
 
 static void save_mode() {
-  prefs.putUChar("mode", (uint8_t)cur_mode);
+  prefs.putUChar("mode", (uint8_t)MODES[cur_mode].kind);   // the kind, not the list index (the list can change)
   prefs.putBool("axis_h", scroll_h);
 }
 
@@ -637,7 +1284,7 @@ static void menu_close(bool apply) {
     save_mode();
   }
   apply_mode();
-  Serial.printf("[mode] %s -> %s\n", apply ? "pick" : "timeout", MODES[cur_mode].name);
+  DLog.printf("[mode] %s -> %s\n", apply ? "pick" : "timeout", MODES[cur_mode].name);
 }
 
 static void menu_timeout_cb(lv_timer_t *t) {
@@ -654,24 +1301,20 @@ static void menu_move(int delta) {
   if (menu_timer) lv_timer_reset(menu_timer);
   if (menu_sel == was && delta) haptic_fx(HAP_END, true);   // past the first/last item = end-stop bump
   else haptic_fx(HAP_MENU);
-  Serial.printf("[mode] select %s\n", MODES[menu_sel].name);
+  DLog.printf("[mode] select %s\n", MODES[menu_sel].name);
 }
 
 // Swipe up = next item, swipe down = previous item
 static void menu_gesture_cb(lv_event_t *e) {
+  lv_indev_wait_release(lv_indev_active());   // a swipe must not also confirm on release
   lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
   if (d == LV_DIR_TOP) menu_move(1);
   else if (d == LV_DIR_BOTTOM) menu_move(-1);
 }
 
-static void menu_tap_cb(lv_event_t *e) {     // tap outside the items = confirm the highlighted one
-  haptic_tick();
-  menu_close(true);
-}
-
-static void menu_item_cb(lv_event_t *e) {    // tap an item = pick it directly
-  menu_sel = (int)(intptr_t)lv_event_get_user_data(e);
-  haptic_tick();
+// A tap anywhere = confirm the highlighted item. Items cannot be tapped directly: after choosing with the knob,
+// a tap in the middle used to land on the neighbouring item and pick the wrong one. Choose with knob / swipe only
+static void menu_tap_cb(lv_event_t *e) {
   menu_close(true);
 }
 
@@ -689,39 +1332,228 @@ static void menu_open() {
   lv_obj_t *t = lv_label_create(menu);
   lv_obj_set_style_text_color(t, lv_color_hex(0x5a5a5a), 0);
   lv_label_set_text(t, "MODE");
-  lv_obj_align(t, LV_ALIGN_CENTER, 0, -128);
+  lv_obj_align(t, LV_ALIGN_CENTER, 0, -140);
 
+  // Spacing: 42 px for up to 6 items (+-105 px); 7 items (HTTP on) pack to 36 px (+-108 px)
+  const int half = N_MODES <= 6 ? 21 : 18;
   for (int i = 0; i < N_MODES; i++) {
     lv_obj_t *l = lv_label_create(menu);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_24, 0);
     lv_obj_set_style_bg_color(l, lv_color_hex(0x262626), 0);
     lv_obj_set_style_radius(l, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_pad_hor(l, 22, 0);
-    lv_obj_set_style_pad_ver(l, 8, 0);
+    lv_obj_set_style_pad_ver(l, N_MODES <= 6 ? 7 : 5, 0);
     lv_label_set_text(l, MODES[i].name);
-    lv_obj_align(l, LV_ALIGN_CENTER, 0, (int32_t)((i * 2 - (N_MODES - 1)) * 26));   // 52 px apart
-    lv_obj_add_flag(l, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(l, 5);            // finger-sized, without overlapping neighbours
-    lv_obj_add_event_cb(l, menu_item_cb, LV_EVENT_SHORT_CLICKED, (void *)(intptr_t)i);
+    lv_obj_align(l, LV_ALIGN_CENTER, 0, (int32_t)((i * 2 - (N_MODES - 1)) * half));
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);   // display only - taps go to menu_tap_cb (confirm)
     menu_items[i] = l;
   }
 
   lv_obj_t *h = lv_label_create(menu);
   lv_obj_set_style_text_color(h, lv_color_hex(0x3a3a3a), 0);
   lv_label_set_text(h, "turn / swipe  -  tap");
-  lv_obj_align(h, LV_ALIGN_CENTER, 0, 128);
+  lv_obj_align(h, LV_ALIGN_CENTER, 0, 142);
 
   menu_sel = cur_mode;
   menu_render();
   menu_timer = lv_timer_create(menu_timeout_cb, MODE_MENU_IDLE_MS, NULL);
   lv_timer_set_repeat_count(menu_timer, 1);
-  // Ignore the finger that opened the list until it lifts - otherwise lifting it picks the item underneath
+  // Ignore the finger that opened the list until it lifts - otherwise lifting it confirms right away
   touch_swallow = true;
-  haptic_tick();
-  Serial.println("[mode] menu open");
+  haptic_tick();                             // long press worked (one tick on landing + one on opening)
+  DLog.println("[mode] menu open");
 }
 
 static void long_cb(lv_event_t *e) { menu_open(); }
+
+// ---------- BT mode: browse / connect / pair / forget slots, confirm screen ----------
+static void face_show(bool on);
+// Confirm screen = top layer (above the face). Tap = yes, knob = no / cancel
+static lv_obj_t *bt_ov = NULL;
+static int bt_ov_kind = 0;                       // 1 numeric comparison, 2 forget
+static int bt_ov_slot = -1;
+
+static void bt_ov_close() {
+  if (!bt_ov) return;
+  lv_obj_delete_async(bt_ov);
+  bt_ov = NULL;
+  bt_ov_kind = 0;
+}
+
+static void bt_forget(int s) {
+  if (s < 0 || s >= BT_SLOTS || bt_addr[s].type == 0xFF) return;
+  bt_init();                                     // the bond store can only be edited with the host up
+  if (!bt_up) { DLog.println("[bt] forget: BLE not up"); return; }
+  if (s == bt_sel) bt_drop("forget");
+  ble_addr_t a = bt_addr[s];
+  int rc = ble_store_util_delete_peer(&a);
+  portENTER_CRITICAL(&bt_mux);
+  bt_addr[s].type = 0xFF;
+  portEXIT_CRITICAL(&bt_mux);
+  bt_slot_save(s);
+  bt_slots_refresh();
+  DLog.printf("[bt] forget slot %d %s (rc %d)\n", s, bt_addr_str(a), rc);
+}
+
+static void bt_ov_tap_cb(lv_event_t *e) {
+  lv_event_stop_bubbling(e);
+  if (bt_ov_kind == 1) bt_pin_st = 2;            // numbers match -> the host task answers yes
+  else if (bt_ov_kind == 2) bt_forget(bt_ov_slot);
+  bt_ov_close();
+  haptic_tick();
+  apply_mode();
+}
+
+static void bt_ov_cancel() {                     // knob = no / cancel
+  if (bt_ov_kind == 1) bt_pin_st = 3;
+  DLog.printf("[bt] %s cancelled\n", bt_ov_kind == 1 ? "numeric compare" : "forget");
+  bt_ov_close();
+  haptic_fx(HAP_MENU, true);
+  apply_mode();
+}
+
+static void bt_ov_open(int kind, int slot) {
+  bt_ov_close();
+  bt_ov_kind = kind;
+  bt_ov_slot = slot;
+  bt_ov = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(bt_ov);
+  lv_obj_set_size(bt_ov, LCD_W, LCD_H);
+  lv_obj_set_style_bg_color(bt_ov, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(bt_ov, LV_OPA_COVER, 0);
+  lv_obj_add_flag(bt_ov, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(bt_ov, bt_ov_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
+  const char *name = slot >= 0 && slot < BT_SLOTS ? BT_SLOT_NAMES[slot] : "?";
+
+  lv_obj_t *t = lv_label_create(bt_ov);
+  lv_obj_set_style_text_font(t, &lv_font_montserrat_24, 0);
+  lv_obj_set_style_text_color(t, lv_color_white(), 0);
+  lv_label_set_text_fmt(t, kind == 1 ? "Pair %s?" : "Forget %s?", name);
+  lv_obj_align(t, LV_ALIGN_CENTER, 0, -80);
+
+  lv_obj_t *big = lv_label_create(bt_ov);
+  if (kind == 1) {
+    lv_obj_set_style_text_font(big, &font_clock80, 0);
+    lv_obj_set_style_text_color(big, lv_color_hex(RING_BT_FLASH), 0);
+    lv_label_set_text_fmt(big, "%06lu", (unsigned long)bt_pin);
+  } else {
+    lv_obj_set_style_text_font(big, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(big, lv_color_hex(0xFF5A4F), 0);
+    lv_obj_set_style_transform_scale(big, 512, 0);
+    lv_label_set_text(big, LV_SYMBOL_TRASH);
+  }
+  lv_obj_align(big, LV_ALIGN_CENTER, 0, 0);
+
+  lv_obj_t *h = lv_label_create(bt_ov);
+  lv_obj_set_style_text_color(h, lv_color_hex(0x8a8a8a), 0);
+  lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_text(h, kind == 1 ? "same number on the device?\ntap = yes     turn = no"
+                                 : "tap = yes     turn = cancel\nalso remove \"" BT_NAME "\"\non the device");
+  lv_obj_align(h, LV_ALIGN_CENTER, 0, 92);
+  DLog.printf("[bt] confirm screen %d (%s)\n", kind, name);
+}
+
+// Tap: paired slot = connect to it (select), empty slot = open a pairing window, slot being paired = cancel
+static void bt_tap() {
+  int s = bt_view;
+  if (bt_pair_slot == s) {
+    bt_pair_slot = -1;
+    if (!bt_ready) bt_drop("pairing cancelled");
+    DLog.printf("[bt] pairing slot %d cancelled\n", s);
+  } else if (bt_slot_ok[s]) {
+    if (bt_sel != s) {
+      bt_sel = s;
+      prefs.putUChar("bt_sel", (uint8_t)s);
+      bt_drop("switch slot");                    // drop a host from another slot and wait for this one
+    }
+    DLog.printf("[bt] select slot %d %s\n", s, BT_SLOT_NAMES[s]);
+  } else {
+    bt_init();
+    if (!bt_up) { DLog.println("[bt] pairing: BLE not up"); apply_mode(); return; }
+    bt_pair_slot = s;
+    bt_pair_until = millis() + BT_PAIR_WINDOW_MS;
+    bt_drop("pairing");                          // only one link - make room for the new host
+    DLog.printf("[bt] pairing window slot %d %s (%lus)\n", s, BT_SLOT_NAMES[s], (unsigned long)(BT_PAIR_WINDOW_MS / 1000));
+  }
+  apply_mode();
+}
+
+static void bt_turn(int delta) {
+  int v = bt_view + delta;
+  v = v < 0 ? 0 : v >= BT_SLOTS ? BT_SLOTS - 1 : v;
+  if (v == bt_view && delta) haptic_fx(HAP_END, true);
+  else haptic_fx(HAP_MENU);
+  bt_view = v;
+  apply_mode();
+}
+
+static void forget_cb(lv_event_t *e) {
+  lv_event_stop_bubbling(e);                     // do not also trigger the screen tap (connect)
+  if (tap_clears_alert()) return;
+  if (bt_slot_ok[bt_view]) bt_ov_open(2, bt_view);
+}
+
+// From loop: store new bonds, close windows / links, numeric comparison screen, advertising on/off
+static void bt_loop() {
+  uint32_t now = millis();
+  bool any = false;
+  for (int s = 0; s < BT_SLOTS; s++) any |= bt_slot_ok[s];
+  if (!bt_inited) {
+    // a slot is paired and USB is not up -> start (never paired = BLE never starts)
+    if (any && !usb_ok_now && now > BT_START_MS) bt_init();
+    else return;
+  }
+
+  if (bt_new) {                                  // just paired via numeric comparison -> store in the slot and select it
+    bt_new = false;
+    int s = bt_pair_slot;
+    if (s >= 0) {
+      portENTER_CRITICAL(&bt_mux);
+      for (int o = 0; o < BT_SLOTS; o++) if (o != s && bt_addr[o].type != 0xFF && bt_addr_eq(bt_addr[o], bt_new_addr)) bt_addr[o].type = 0xFF;
+      bt_addr[s] = bt_new_addr;
+      portEXIT_CRITICAL(&bt_mux);
+      for (int o = 0; o < BT_SLOTS; o++) bt_slot_save(o);
+      bt_sel = s;
+      prefs.putUChar("bt_sel", (uint8_t)s);
+      bt_pair_slot = -1;
+      bt_ready = true;
+      bt_keep_until = now + BT_AFTER_PAIR_MS;
+      bt_slots_refresh();
+      haptic_pulses(1);
+      DLog.printf("[bt] paired slot %d %s = %s\n", s, BT_SLOT_NAMES[s], bt_addr_str(bt_new_addr));
+      bt_seq = bt_seq + 1;
+    }
+  }
+
+  // Numeric comparison screen (while the host task waits). Close the face and the mode list (touches there are swallowed)
+  if (bt_pin_st == 1 && bt_ov_kind != 1) {
+    if (menu) menu_close(false);
+    face_show(false);
+    bt_ov_open(1, bt_pair_slot);
+    haptic_pulses(2);
+    last_input = now;
+  } else if (bt_pin_st != 1 && bt_ov_kind == 1) {
+    bt_ov_close();                               // timed out / cancelled by the host
+    apply_mode();
+  }
+
+  // pairing window over
+  if (bt_pair_slot >= 0 && bt_pin_st == 0 && (int32_t)(bt_pair_until - now) <= 0) {
+    DLog.printf("[bt] pairing window slot %d closed\n", (int)bt_pair_slot);
+    bt_pair_slot = -1;
+    if (!bt_ready) bt_drop("pairing window closed");
+    bt_seq = bt_seq + 1;
+  }
+  // connected but not encrypted / not the selected host -> drop (not while pairing)
+  if (bt_conn != BT_NONE && !bt_ready && bt_pin_st == 0 && bt_pair_slot < 0 && now - bt_conn_t > BT_ENC_TIMEOUT_MS)
+    bt_drop("no encryption / not selected");
+  // USB came up -> drop BLE (right after pairing, give Windows a moment to finish setup)
+  if (usb_ok_now && bt_pair_slot < 0 && bt_conn != BT_NONE && bt_ready && (int32_t)(bt_keep_until - now) <= 0)
+    bt_drop("USB mounted");
+
+  bool want = bt_conn == BT_NONE && (bt_pair_slot >= 0 || (!usb_ok_now && bt_slot_ok[bt_sel]));
+  bt_adv_set(want);
+}
 
 // ---------- Timer ----------
 static void timer_tap() {                    // start / pause / resume
@@ -729,7 +1561,7 @@ static void timer_tap() {                    // start / pause / resume
   if (timer_st == T_IDLE && timer_set_min > 0) { timer_end = now + (uint32_t)timer_set_min * 60000UL; timer_st = T_RUN; }
   else if (timer_st == T_RUN)                  { timer_left = timer_left_ms(); timer_st = T_PAUSE; }
   else if (timer_st == T_PAUSE && timer_left)  { timer_end = now + timer_left; timer_st = T_RUN; }
-  Serial.printf("[timer] tap -> %d (set %d min)\n", (int)timer_st, timer_set_min);
+  DLog.printf("[timer] tap -> %d (set %d min)\n", (int)timer_st, timer_set_min);
   apply_mode();
   timer_show();
 }
@@ -757,25 +1589,70 @@ static void timer_loop() {                   // detect end, auto stop after TIME
     timer_done_t = now;
     haptic_pulses(3);
     apply_mode();
-    Serial.println("[timer] done");
+    DLog.println("[timer] done");
   } else if (timer_st == T_DONE && now - timer_done_t >= TIMER_RING_MS) {
     timer_st = T_IDLE;
     apply_mode();
-    Serial.println("[timer] done -> auto stop");
+    DLog.println("[timer] done -> auto stop");
   }
   static uint32_t last = 0;
-  if (now - last >= 250 && MODES[cur_mode].kind == MODE_TIMER) { last = now; timer_show(); }
+  if (now - last >= 250 && cur_kind() == MODE_TIMER) { last = now; timer_show(); }
 }
 
-// Screen tap (SHORT_CLICKED - not sent after a long press)
+// ---------- Pages (swipe) ----------
+// From the LVGL gesture on the mode screen, or from touch_read_cb for a swipe over the face (via loop).
+// Scroll = scroll | media. Fixed direction: finger left = second page, right = first page.
+// Already there = stay + short tick. Radial = swipe event for the agent. Other modes: nothing
+static void page_switch(bool second) {
+  ModeKind k = MODES[cur_mode].kind;
+  if (k == MODE_AGENT && !menu && !bt_ov) {     // Radial: swipe = "next / previous set" event (the knob does not know the sets)
+    bool ok = agent_send(AGENT_EV_SWIPE, second ? 1 : -1);
+    ring_flash(0);
+    haptic_fx(HAP_PAGE, true);
+    DLog.printf("[agent] ev swipe %+d seq %u %s\n", second ? 1 : -1, agent_seq, ok ? "sent" : "no usb");
+    return;
+  }
+  if (k != MODE_SCROLL || menu || bt_ov) return;
+  if (second == scroll_media) { haptic_fx(HAP_PAGE_SAME, true); return; }
+  scroll_media = second;
+  prefs.putBool("scr_media", scroll_media);
+  apply_mode();
+  ring_flash(0);
+  haptic_fx(HAP_PAGE, true);
+  DLog.printf("[mode] page %s\n", scroll_media ? "Media" : "Scroll");
+}
+
+static void scr_gesture_cb(lv_event_t *e) {
+  // A swipe is never a tap: without this LVGL still sends SHORT_CLICKED on release, and the new page's
+  // tap action would fire right after the page switch
+  lv_indev_wait_release(lv_indev_active());
+  lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
+  if (d == LV_DIR_LEFT) page_switch(true);
+  else if (d == LV_DIR_RIGHT) page_switch(false);
+}
+
+// Screen tap (SHORT_CLICKED - not sent after a long press). The haptic tick comes from touch_read_cb on landing
 static void tap_cb(lv_event_t *e) {
-  if (tap_clears_alert()) { haptic_tick(); return; }
-  if (MODES[cur_mode].kind == MODE_TIMER) {
+  {
+    ModeKind k = MODES[cur_mode].kind;          // volume / scroll pages only (list, Timer, Toy, BT: tap right after turning is normal)
+    if ((k == MODE_PC_VOLUME || k == MODE_SCROLL) && tap_during_knob("screen")) return;
+  }
+  if (tap_clears_alert()) return;
+  ModeKind kind = cur_kind();
+  if (kind == MODE_TIMER) {
     timer_tap();
-  } else if (MODES[cur_mode].kind == MODE_PC_VOLUME) {
+  } else if (kind == MODE_TOY) {                // tap = stop the top (nothing sent)
+    toy_spin_stop("tap");
+    return;                                     // no flash - stopping is the cue
+  } else if (kind == MODE_BT) {
+    bt_tap();
+  } else if (kind == MODE_AGENT) {
+    bool ok = agent_send(AGENT_EV_TAP, 0);
+    DLog.printf("[agent] ev tap seq %u %s\n", agent_seq, ok ? "sent" : "no usb");
+  } else if (kind == MODE_PC_VOLUME || kind == MODE_MEDIA) {
     bool ok = hid_send(CONSUMER_CONTROL_PLAY_PAUSE);
-    Serial.printf("[hid] play/pause %s\n", ok ? "sent" : "no usb");
-  } else if (MODES[cur_mode].kind == MODE_HTTP) {
+    DLog.printf("[hid] play/pause %s\n", ok ? "sent" : "no usb/bt");
+  } else if (kind == MODE_HTTP) {
 #if KNOB_WIFI
     portENTER_CRITICAL(&http_mux);
     http_tap_req = true;                     // sent by http_task
@@ -785,19 +1662,29 @@ static void tap_cb(lv_event_t *e) {
     scroll_h = !scroll_h;
     save_mode();
     apply_mode();
-    Serial.printf("[mode] scroll axis %s\n", scroll_h ? "H" : "V");
+    DLog.printf("[mode] scroll axis %s\n", scroll_h ? "H" : "V");
   }
-  haptic_tick();
   ring_flash(0);
 }
 
 static void mute_cb(lv_event_t *e) {
   lv_event_stop_bubbling(e);                 // do not also trigger the screen tap (play/pause)
-  if (tap_clears_alert()) { haptic_tick(); return; }
+  if (tap_during_knob("mute")) return;
+  if (tap_clears_alert()) return;
   bool ok = hid_send(CONSUMER_CONTROL_MUTE);
-  haptic_tick();
   ring_flash(0);
-  Serial.printf("[hid] mute %s\n", ok ? "sent" : "no usb");
+  DLog.printf("[hid] mute %s\n", ok ? "sent" : "no usb/bt");
+}
+
+static void accel_cb(lv_event_t *e) {
+  lv_event_stop_bubbling(e);                 // do not also trigger the screen tap (axis)
+  if (tap_during_knob("accel")) return;
+  if (tap_clears_alert()) return;
+  scroll_accel = !scroll_accel;
+  prefs.putBool("accel", scroll_accel);
+  apply_mode();
+  ring_flash(0);
+  DLog.printf("[mode] scroll accel %s\n", scroll_accel ? "on" : "off");
 }
 
 // ---------- Idle face: the cat ----------
@@ -829,7 +1716,7 @@ static inline void px_blend(int x, int y, uint32_t rgb, float a) {
 
 static void face_init() {
   face_buf = (uint16_t *)heap_caps_malloc(LCD_W * LCD_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!face_buf) { Serial.println("[face] no psram"); return; }
+  if (!face_buf) { DLog.println("[face] no psram"); return; }
   memset(face_buf, 0, LCD_W * LCD_H * 2);
   face_cv = lv_canvas_create(lv_layer_top());                     // covers the mode list too
   lv_canvas_set_buffer(face_cv, face_buf, LCD_W, LCD_H, LV_COLOR_FORMAT_RGB565);
@@ -847,7 +1734,7 @@ static void face_show(bool on) {
   } else {
     lv_obj_add_flag(face_cv, LV_OBJ_FLAG_HIDDEN);
   }
-  Serial.printf("[face] %s\n", on ? "on" : "off");
+  DLog.printf("[face] %s\n", on ? "on" : "off");
 }
 
 // Eyelid line: nothing above this y is drawn (the head shows through). cover 0 = open, 1 = shut
@@ -911,7 +1798,7 @@ static void face_tick() {
   lv_obj_invalidate(face_cv);
 }
 
-// ---------- Power: dim, deep sleep, battery run time ----------
+// ---------- Power: dim, deep sleep, battery ----------
 // Wake pins: knob 1, 2 and touch INT 7 - all idle high, low when turned/touched (ext1 ANY_LOW)
 static const gpio_num_t WAKE_PINS[] = {(gpio_num_t)KNOB_UP, (gpio_num_t)KNOB_DOWN, (gpio_num_t)TP_INT};
 // Pins held during deep sleep: LED data 0 = high (strapping pin, so never held low; a steady level is not
@@ -935,10 +1822,40 @@ static void batlog_boot() {
     uint32_t min = tl > t0 ? (uint32_t)((tl - t0) / 60) : 0;
     prefs.putUInt("b_run", min);
     prefs.putBool("b_on", false);
-    Serial.printf("[batt] last battery run %lu min (reset %d)\n", (unsigned long)min, (int)r);
+    DLog.printf("[batt] last battery run %lu min (reset %d)\n", (unsigned long)min, (int)r);
   }
   uint32_t m = prefs.getUInt("b_run", 0);
   if (m) snprintf(batt_note, sizeof batt_note, "  bat %luh%02lum", (unsigned long)(m / 60), (unsigned long)(m % 60));
+}
+
+// Info line = two lines: version (+ Wi-Fi) / voltage + last battery run (the round screen is only ~220 px wide down there)
+static char net_note[40] = "";
+static char volt_note[12] = "";
+static void info_refresh() {
+  if (!info) return;
+  lv_label_set_text_fmt(info, FW_VERSION "%s%s\n%s%s", net_note[0] ? "  " : "", net_note, volt_note, batt_note);
+}
+
+// Battery voltage: every 10 s, 16 samples, smoothed. "USB" on USB power (the reading is then not the battery)
+static void bat_poll(bool force) {
+  static uint32_t last = 0;
+  static int32_t ema = -1;
+  if (!force && last && millis() - last < 10000) return;   // first call reads at once
+  last = millis();
+  uint32_t sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(BAT_ADC);
+  int32_t mv = (int32_t)(sum / 16) * 2;
+  if (ema < 0 || abs(mv - ema) > 150) ema = mv;   // first reading, or USB plugged / unplugged: jump
+  else ema = (ema * 3 + mv) / 4;
+  bt_battery(ema, ema >= BAT_USB_MV);
+  char buf[sizeof volt_note];
+  if (ema >= BAT_USB_MV) snprintf(buf, sizeof buf, "USB");
+  else snprintf(buf, sizeof buf, "%ld.%02ldV", (long)(ema / 1000), (long)((ema % 1000) / 10));
+  if (strcmp(buf, volt_note)) {
+    strcpy(volt_note, buf);
+    info_refresh();
+    DLog.printf("[batt] %ld mV -> %s\n", (long)mv, volt_note);
+  }
 }
 
 static void sleep_arm_and_go() {
@@ -969,7 +1886,7 @@ static bool wake_pin_low() {
 }
 
 static void deep_sleep_now() {
-  Serial.printf("[sleep] deep sleep (idle %lus, usb %d)\n", (unsigned long)((millis() - last_input) / 1000), (int)usb_ok_now);
+  DLog.printf("[sleep] deep sleep (idle %lus, usb %d)\n", (unsigned long)((millis() - last_input) / 1000), (int)usb_ok_now);
   Serial.flush();
   batlog_touch();
   ledcWrite(LCD_BL, 0);
@@ -993,7 +1910,7 @@ static void deep_sleep_now() {
   sleep_arm_and_go();
 }
 
-// Called from loop: when the PC is not holding the link -> dim, then deep sleep; log battery time
+// Called from loop: when the PC is not holding the link -> dim, then deep sleep; log battery time; serial commands
 static void power_loop() {
   uint32_t now = millis();
   bool batt = !usb_ok_now && now > USB_GRACE_MS;   // "battery side" = PC not enumerating us
@@ -1006,11 +1923,11 @@ static void power_loop() {
     b_on = true;
     prefs.putULong64("b_t0", rtc_s()); prefs.putULong64("b_tl", rtc_s()); prefs.putBool("b_on", true);
     b_last = now;
-    Serial.println("[batt] PC not mounted -> battery run start");
+    DLog.println("[batt] PC not mounted -> battery run start");
   } else if (!batt && b_on && usb_ok_now) {
     b_on = false;
     prefs.putBool("b_on", false);
-    Serial.println("[batt] PC mounted -> battery run cleared");
+    DLog.println("[batt] PC mounted -> battery run cleared");
   }
   if (b_on && now - b_last >= 60000) { b_last = now; batlog_touch(); }
 
@@ -1020,7 +1937,7 @@ static void power_loop() {
   if (want_dim != dimmed) {
     dimmed = want_dim;
     ledcWrite(LCD_BL, dimmed ? BL_DIM_LEVEL : BL_LEVEL);
-    Serial.printf("[sleep] %s\n", dimmed ? "dim" : "bright");
+    DLog.printf("[sleep] %s\n", dimmed ? "dim" : "bright");
   }
 
 #if KNOB_WIFI
@@ -1032,20 +1949,35 @@ static void power_loop() {
     wifi_off = true;
     WiFi.disconnect(true, false);
     WiFi.mode(WIFI_OFF);
-    Serial.println("[wifi] give up (battery) -> off");
+    DLog.println("[wifi] give up (battery) -> off");
   } else if (wifi_off && usb_ok_now) {
     wifi_off = false;
     wifi_ok_t = now;
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    Serial.println("[wifi] PC mounted -> retry");
+    DLog.println("[wifi] PC mounted -> retry");
   }
 #endif
 
-  // deep sleep (not while the timer runs or rings; if a wake pin is already low, try again later)
+  // Serial commands (README "Serial commands"): z = sleep now, l / L = RAM log (last 32 KB / all),
+  // u = pretend USB is off (try the BLE path), b = start BLE now, m = memory, h = BLE report handles
   bool force = false;
-  while (Serial.available()) if (Serial.read() == 'z') force = true;   // test: send 'z' over serial = sleep now
-  if (force || (batt && idle >= SLEEP_IDLE_MS && timer_st != T_RUN && timer_st != T_DONE)) {
+  while (Serial.available()) {
+    int c = Serial.read();
+    if (c == 'z') force = true;
+    else if (c == 'b') { if (!bt_up) bt_inited = false; bt_init(); }   // retry if it failed
+    else if (c == 'l') DLog.dump(false);
+    else if (c == 'L') DLog.dump(true);
+    else if (c == 'u') { usb_fake_off = !usb_fake_off; DLog.printf("[usb] fake off %d\n", (int)usb_fake_off); }
+    else if (c == 'm') DLog.printf("[mem] internal free %u largest %u min-ever %u, dma free %u, psram free %u, bt conn %u ready %d adv %d\n",
+                                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                                   (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+                                   (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)bt_conn, (int)bt_ready, (int)bt_adv);
+    else if (c == 'h') DLog.printf("[bt] handles cc %u (sub %u) wheel %u (sub %u) bat %u\n", (unsigned)bt_h_cc, (unsigned)bt_sub_cc,
+                                   (unsigned)bt_h_wheel, (unsigned)bt_sub_wheel, (unsigned)bt_h_bat);
+  }
+  // deep sleep (not while the timer runs or rings, or while pairing; if a wake pin is already low, try again later)
+  if (force || (batt && idle >= SLEEP_IDLE_MS && timer_st != T_RUN && timer_st != T_DONE && bt_pair_slot < 0 && !bt_ov)) {
     if (!wake_pin_low()) deep_sleep_now();
   }
 }
@@ -1057,6 +1989,7 @@ static void ui_build() {
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
   lv_obj_add_event_cb(scr, tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
   lv_obj_add_event_cb(scr, long_cb, LV_EVENT_LONG_PRESSED, NULL);
+  lv_obj_add_event_cb(scr, scr_gesture_cb, LV_EVENT_GESTURE, NULL);   // page swipe
 
   arc = lv_arc_create(scr);
   lv_obj_set_size(arc, 330, 330);
@@ -1101,11 +2034,58 @@ static void ui_build() {
   lv_label_set_text(mi, LV_SYMBOL_MUTE);
   lv_obj_center(mi);
 
-  // Version + last battery run time
+  // Page dots (Scroll mode) - above the mode name
+  for (int i = 0; i < 2; i++) {
+    page_dot[i] = lv_obj_create(scr);
+    lv_obj_remove_style_all(page_dot[i]);
+    lv_obj_set_size(page_dot[i], 8, 8);
+    lv_obj_set_style_radius(page_dot[i], LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(page_dot[i], LV_OPA_COVER, 0);
+    lv_obj_align(page_dot[i], LV_ALIGN_CENTER, i ? 8 : -8, -104);
+    lv_obj_remove_flag(page_dot[i], LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(page_dot[i], LV_OBJ_FLAG_HIDDEN);
+  }
+
+  // Scroll acceleration on/off: in the mute button's place (scroll page only)
+  accel_btn = lv_obj_create(scr);
+  lv_obj_remove_style_all(accel_btn);
+  lv_obj_set_size(accel_btn, 110, 70);
+  lv_obj_align(accel_btn, LV_ALIGN_CENTER, 0, 95);
+  lv_obj_add_flag(accel_btn, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(accel_btn, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_event_cb(accel_btn, accel_cb, LV_EVENT_SHORT_CLICKED, NULL);
+  lv_obj_add_event_cb(accel_btn, long_cb, LV_EVENT_LONG_PRESSED, NULL);
+  accel_lbl = lv_label_create(accel_btn);
+  lv_obj_set_style_text_font(accel_lbl, &lv_font_montserrat_24, 0);
+  lv_label_set_text(accel_lbl, "accel");
+  lv_obj_center(accel_lbl);
+
+  // BT mode: slot status line (below the icon), forget button (mute button's place, paired slots only)
+  bt_status = lv_label_create(scr);
+  lv_obj_set_style_text_color(bt_status, lv_color_hex(0x9a9a9a), 0);
+  lv_obj_set_style_text_align(bt_status, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(bt_status, LV_ALIGN_CENTER, 0, 48);
+  lv_obj_add_flag(bt_status, LV_OBJ_FLAG_HIDDEN);
+  forget_btn = lv_obj_create(scr);
+  lv_obj_remove_style_all(forget_btn);
+  lv_obj_set_size(forget_btn, 90, 60);
+  lv_obj_align(forget_btn, LV_ALIGN_CENTER, 0, 100);
+  lv_obj_add_flag(forget_btn, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(forget_btn, forget_cb, LV_EVENT_SHORT_CLICKED, NULL);
+  lv_obj_add_event_cb(forget_btn, long_cb, LV_EVENT_LONG_PRESSED, NULL);
+  lv_obj_t *fi = lv_label_create(forget_btn);
+  lv_obj_set_style_text_font(fi, &lv_font_montserrat_24, 0);
+  lv_obj_set_style_text_color(fi, lv_color_hex(0x8a8a8a), 0);
+  lv_label_set_text(fi, LV_SYMBOL_TRASH);
+  lv_obj_center(fi);
+  lv_obj_add_flag(forget_btn, LV_OBJ_FLAG_HIDDEN);
+
+  // Version (+ Wi-Fi) / battery voltage + last battery run time
   info = lv_label_create(scr);
   lv_obj_set_style_text_color(info, lv_color_hex(0x3a3a3a), 0);
+  lv_obj_set_style_text_align(info, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_align(info, LV_ALIGN_CENTER, 0, 140);
-  lv_label_set_text_fmt(info, FW_VERSION "%s", batt_note);
+  info_refresh();
 
   // Timer remaining time (timer mode only) - large digit font (digits and ':' only)
   tlabel = lv_label_create(scr);
@@ -1119,17 +2099,24 @@ static void ui_build() {
 }
 
 void setup() {
+  DLog.begin();                                  // RAM log first (every later line is kept)
   esp_sleep_wakeup_cause_t wake = esp_sleep_get_wakeup_cause();
   if (wake == ESP_SLEEP_WAKEUP_TIMER) sleep_timer_wake_path();   // back to sleep with pin holds intact (never returns)
   for (auto &h : HOLD_PINS) gpio_hold_dis((gpio_num_t)h.pin);
   bool woke_by_hand = wake == ESP_SLEEP_WAKEUP_EXT1;
   prefs.begin("knob", false);
-  cur_mode = prefs.getUChar("mode", 0);
-  if (cur_mode >= N_MODES) cur_mode = 0;
+  uint8_t saved = prefs.getUChar("mode", MODE_PC_VOLUME);       // a ModeKind (1.1.0 stored the list index - same numbers then)
+  cur_mode = 0;
+  for (int i = 0; i < N_MODES; i++) if (MODES[i].kind == saved) cur_mode = i;
   scroll_h = prefs.getBool("axis_h", false);
+  scroll_accel = prefs.getBool("accel", true);
+  scroll_media = prefs.getBool("scr_media", false);
+  bt_slots_load();                               // BLE does not advertise here - bt_loop decides from the USB state
+  bt_view = bt_sel;
 
   Consumer.begin();
   Wheel.begin();
+  AgentHID.begin();
   USB.onEvent(usb_event_cb);
   USB.productName("Desk Knob");
   USB.begin();
@@ -1139,9 +2126,25 @@ void setup() {
   // After a hand wake from deep sleep wait only 0.6 s so waking feels quick. Blank screen? Check this first.
   for (uint32_t t0 = millis(); !Serial && millis() - t0 < (woke_by_hand ? 600 : 4000); ) delay(10);
   delay(100);
-  Serial.printf("\n[knob] fw %s  wake %d\n", FW_VERSION, (int)wake);
+  DLog.printf("\n[knob] fw %s  wake %d  reset %d\n", FW_VERSION, (int)wake, (int)esp_reset_reason());
+  {                                              // last crash (coredump partition): print a summary, then erase it
+    esp_core_dump_summary_t cd;
+    if (esp_core_dump_get_summary(&cd) == ESP_OK) {
+      DLog.printf("[crash] task %s pc 0x%08lx cause %lu vaddr 0x%08lx\n[crash] bt", cd.exc_task, (unsigned long)cd.exc_pc,
+                  (unsigned long)cd.ex_info.exc_cause, (unsigned long)cd.ex_info.exc_vaddr);
+      for (int i = 0; i < (int)cd.exc_bt_info.depth && i < 16; i++) DLog.printf(" 0x%08lx", (unsigned long)cd.exc_bt_info.bt[i]);
+      DLog.println(cd.exc_bt_info.corrupted ? " (corrupted)" : "");
+      esp_core_dump_image_erase();
+    }
+  }
   batlog_boot();
   if (woke_by_hand) touch_swallow = true;        // the waking finger only wakes
+
+  // Start the BLE stack at boot, before the display (and Wi-Fi): started later, internal RAM is too
+  // fragmented and the controller fails to start. Advertising / connections are decided by bt_loop
+  bt_init();
+  DLog.printf("[mem] after bt: internal free %u largest %u\n",
+              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
   // touch reset
   pinMode(TP_RST, OUTPUT);
@@ -1154,8 +2157,8 @@ void setup() {
   drv_ok = Wire.endTransmission() == 0;
   Wire.beginTransmission(TP_ADDR);
   bool tp_ok = Wire.endTransmission() == 0;
-  Serial.printf("[i2c] DRV2605 %s, CST816 %s\n", drv_ok ? "ok" : "MISSING", tp_ok ? "ok" : "MISSING");
-  if (!drv_ok && !tp_ok) Serial.println("[i2c] nothing on SDA 9 / SCL 10 - your board revision may use other pins (see README)");
+  DLog.printf("[i2c] DRV2605 %s, CST816 %s\n", drv_ok ? "ok" : "MISSING", tp_ok ? "ok" : "MISSING");
+  if (!drv_ok && !tp_ok) DLog.println("[i2c] nothing on SDA 9 / SCL 10 - your board revision may use other pins (see README)");
   if (drv_ok) haptic_apply();
 
   lcd_init();
@@ -1166,7 +2169,7 @@ void setup() {
   ui_build();
   face_init();
   last_input = millis();
-  Serial.println("[boot] ui ok");
+  DLog.println("[boot] ui ok");
 
   pinMode(KNOB_DOWN, INPUT_PULLUP);
   pinMode(KNOB_UP, INPUT_PULLUP);
@@ -1178,24 +2181,46 @@ void setup() {
   esp_timer_start_periodic(th, KNOB_TICK_MS * 1000);
 
   led_ok = rmtInit(LED_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000);
-  Serial.printf("[led] rmt %s\n", led_ok ? "ok" : "FAILED");
+  DLog.printf("[led] rmt %s\n", led_ok ? "ok" : "FAILED");
 
 #if KNOB_WIFI
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("knob");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  xTaskCreatePinnedToCore(http_task, "http", 6144, NULL, 1, NULL, 0);   // outgoing HTTP only, nothing listens
+  // Task stack in PSRAM (internal RAM is tight with BLE). This task never writes flash (NVS) - move it back to internal RAM if it ever does
+  xTaskCreatePinnedToCoreWithCaps(http_task, "http", 6144, NULL, 1, NULL, 0, MALLOC_CAP_SPIRAM);   // outgoing HTTP only, nothing listens
+  snprintf(net_note, sizeof net_note, "Wi-Fi ...");
+  info_refresh();
 #endif
 }
 
 void loop() {
   static uint8_t log_r = 0;
+  static uint32_t log_prev_t = 0;
+  bool toy_now = !menu && cur_kind() == MODE_TOY;
   while (log_r != knob_log_w) {
-    uint16_t e = knob_log[log_r & 15]; log_r++;
-    Serial.printf("[knob] pin %d low %ums%s\n", (e & 0x4000) ? KNOB_UP : KNOB_DOWN, e & 0x3FFF, (e & 0x8000) ? " (ignored)" : "");
+    uint16_t e = knob_log[log_r & 15];
+    uint32_t t = knob_log_t[log_r & 15];
+    log_r++;
+    uint32_t gap = log_prev_t ? t - log_prev_t : 0;
+    log_prev_t = t;
+    unsigned low = e & 0x3FFF;
+    bool ign = e & 0x8000;
+    DLog.printf("[knob] pin %d low %ums gap %lums%s\n", (e & 0x4000) ? KNOB_UP : KNOB_DOWN, low, (unsigned long)gap, ign ? " (ignored)" : "");
+    if (toy_now) {                             // Toy: ignored pulses count towards speed (very fast turns give short pulses)
+      if (ign) { toy_run_ign++; toy_mark(1, t, (e & 0x4000) ? 1 : -1); }
+      else if ((int)low < toy_run_minlow) toy_run_minlow = low;
+      if (gap && gap < 2000 && (int)gap < toy_run_mingap) toy_run_mingap = gap;
+    }
   }
 
-  // knob -> mode list / volume keys / wheel / timer
+  if (swipe_req) {                               // swipe over the face (touch_read_cb)
+    int8_t s = swipe_req;
+    swipe_req = 0;
+    page_switch(s < 0);
+  }
+
+  // knob -> confirm screen / mode list / mode action
   static int32_t used_steps = 0;
   int32_t ks = knob_steps;
   int32_t steps = ks - used_steps;
@@ -1206,17 +2231,75 @@ void loop() {
   } else if (steps != 0) {
     used_steps = ks;
     last_input = millis();
+    last_knob_t = last_input;
     int n = steps > 0 ? steps : -steps;
     if (n > 10) n = 10;                        // cap a burst at 10 detents
     int dir = steps > 0 ? 1 : -1;
-    if (menu) {
+    ModeKind kind = cur_kind();
+    if (bt_ov) {
+      bt_ov_cancel();                          // turning on the confirm screen = no / cancel
+    } else if (menu) {
       menu_move(dir * n);
-    } else if (MODES[cur_mode].kind == MODE_TIMER) {
+    } else if (kind == MODE_BT) {
+      bt_turn(dir);                            // one slot at a time (even for a burst)
+      ring_flash(dir);
+    } else if (kind == MODE_AGENT) {
+      bool ok = agent_send(AGENT_EV_TURN, (int8_t)(dir * n));   // USB only
+      ring_flash(dir);
+      haptic_fx(HAP_AGENT);
+      DLog.printf("[agent] ev turn %+d seq %u %s\n", dir * n, agent_seq, ok ? "sent" : "no usb");
+    } else if (kind == MODE_TIMER) {
       timer_turn(dir * n);                     // LEDs show remaining time instead of a flash
-      Serial.printf("[knob] %+ld timer %d min\n", (long)steps, timer_set_min);
+      DLog.printf("[knob] %+ld timer %d min\n", (long)steps, timer_set_min);
+    } else if (kind == MODE_TOY) {
+      // nothing is sent (no hid_send / scroll_send). Uses the uncapped detent count
+      uint32_t now = millis();
+      if (!toy_run_steps) { toy_run_t0 = now; toy_run_peak = 0; }
+      int an = steps > 0 ? steps : -steps;
+      toy_count += steps;
+      toy_run_steps += an;
+      toy_run_last = now;
+      toy_mark(an > 255 ? 255 : an, now, dir);
+      if (spin_on) {
+        // knob while the top spins: same direction = push (faster, length cap restarts), opposite = brake per detent.
+        // Only a tap stops it. Detents during a spin do not count towards "let go -> new spin"
+        toy_last_step = 0;
+        if (dir == spin_dir) {
+          spin_w += an * TOY_PUSH_SPS;
+          if (spin_w > TOY_SPIN_MAX_SPS) spin_w = TOY_SPIN_MAX_SPS;
+          spin_set_decel(now);
+          DLog.printf("[toy] push %d -> %.0f/s\n", an, spin_w);
+        } else {
+          spin_w -= an * TOY_BRAKE_SPS;
+          haptic_fx(dir < 0 ? TOY_FX_LEFT : TOY_FX_RIGHT);
+          DLog.printf("[toy] brake %d -> %.0f/s\n", an, spin_w);
+          if (spin_w <= 1.0f) toy_spin_stop("brake");
+        }
+      } else {
+        bool fast = toy_last_sps >= TOY_SPIN_SPS;
+        uint32_t col = dir < 0 ? TOY_LEFT_COL : TOY_RIGHT_COL;
+        lv_obj_set_style_arc_color(arc, lv_color_hex(col), LV_PART_INDICATOR);
+        ring_flash(dir);
+        haptic_fx(fast ? TOY_SPIN_FX : dir < 0 ? TOY_FX_LEFT : TOY_FX_RIGHT);   // fast = spin tick (continues after letting go)
+        DLog.printf("[knob] %+ld toy %s (%.0f/s)\n", (long)steps, fast ? "fast" : dir < 0 ? "left" : "right", toy_last_sps);
+      }
+    } else if (kind == MODE_MEDIA) {
+      // One detent = one track; detents within MEDIA_SKIP_LOCK_MS after a skip are dropped (no double skips).
+      // (Consumer fast-forward / rewind were left out: browsers ignore them, and there is no keyboard HID)
+      static uint32_t skip_t = 0;
+      uint32_t now = millis();
+      if (now - skip_t >= MEDIA_SKIP_LOCK_MS) {
+        skip_t = now;
+        bool ok = hid_send(dir > 0 ? CONSUMER_CONTROL_SCAN_NEXT : CONSUMER_CONTROL_SCAN_PREVIOUS);
+        ring_flash(dir);
+        haptic_fx(HAP_MEDIA);
+        DLog.printf("[knob] %+ld media %s %s\n", (long)steps, dir > 0 ? "next" : "prev",
+                    !ok ? "no usb/bt" : usb_live() ? "sent usb" : "sent bt");
+      } else {
+        skip_t = now;                          // keep the lock while the hand is still turning
+      }
     } else {
       bool ok = true;
-      ModeKind kind = MODES[cur_mode].kind;
       if (kind == MODE_PC_VOLUME)
         ok = hid_send(dir > 0 ? CONSUMER_CONTROL_VOLUME_INCREMENT : CONSUMER_CONTROL_VOLUME_DECREMENT, n * VOL_KEYS_PER_STEP);
       else if (kind == MODE_HTTP) {
@@ -1229,10 +2312,54 @@ void loop() {
         ok = scroll_send(dir * n);
       ring_flash(dir);
       haptic_fx(kind == MODE_SCROLL ? HAP_SCROLL : HAP_VOLUME);
-      Serial.printf("[knob] %+ld %s %s\n", (long)steps,
-                    kind == MODE_PC_VOLUME ? "vol" : kind == MODE_HTTP ? "http" : scroll_h ? "panH" : "wheelV",
-                    ok ? "sent" : "no usb");
+      DLog.printf("[knob] %+ld %s %s\n", (long)steps,
+                  kind == MODE_PC_VOLUME ? "vol" : kind == MODE_HTTP ? "http" : scroll_h ? "panH" : "wheelV",
+                  kind == MODE_HTTP ? "queued" : !ok ? (bt_conn != BT_NONE ? "not sent (bt not ready)" : "no usb/bt")
+                  : usb_live() ? "sent usb" : "sent bt");
     }
+  }
+
+  // Toy: let go after a fast turn -> start the top. The top = a virtual knob that slows down steadily, a tick per detent
+  {
+    uint32_t now = millis();
+    bool toy_here = !menu && cur_kind() == MODE_TOY;
+    if (!toy_here) { toy_spin_stop("leave"); toy_last_step = 0; }
+    // A pin still LOW = the hand holds the knob between detents -> wait until it rests;
+    // held longer than TOY_HOLD_GIVEUP_MS = no spin
+    bool knob_rest = digitalRead(KNOB_UP) == HIGH && digitalRead(KNOB_DOWN) == HIGH;
+    if (toy_here && !spin_on && toy_last_step && now - toy_last_step >= TOY_HOLD_GIVEUP_MS) toy_last_step = 0;
+    if (toy_here && !spin_on && toy_last_step && now - toy_last_step >= TOY_RELEASE_MS && knob_rest) {
+      if (toy_last_sps >= TOY_SPIN_SPS && !face_on) {
+        spin_on = true;
+        spin_w = toy_last_sps > TOY_SPIN_MAX_SPS ? TOY_SPIN_MAX_SPS : toy_last_sps;
+        spin_dir = toy_last_dir; spin_pos = 0; spin_tick = 0;
+        spin_t0 = spin_t_last = now;
+        spin_set_decel(now);
+        DLog.printf("[toy] spin start %.0f/s dir %+d  ~%.0fms\n", spin_w, spin_dir, spin_w / spin_decel * 1000.0f);
+      }
+      toy_last_step = 0;
+    }
+    if (spin_on) {
+      float dt = (now - spin_t_last) / 1000.0f;
+      spin_t_last = now;
+      spin_w -= spin_decel * dt;
+      if (spin_w <= 1.0f) toy_spin_stop("end");
+      else {
+        spin_pos += spin_w * dt;
+        if ((int)spin_pos != spin_tick) { spin_tick = (int)spin_pos; haptic_fx(TOY_SPIN_FX); }   // thinned to 45 ms when fast
+        last_input = now;                      // spinning counts as "in use" (no face / dim)
+      }
+    }
+  }
+
+  // Toy: one run ended -> one summary line (for tuning the numbers in modes.h)
+  if (toy_run_steps && millis() - toy_run_last >= TOY_RUN_END_MS) {
+    uint32_t dur = toy_run_last - toy_run_t0;
+    DLog.printf("[toy] run %d steps in %lums  avg %.1f/s  peak %.0f/s  min low %dms  min gap %dms  ignored %d  count %ld\n",
+                toy_run_steps, (unsigned long)dur, dur ? toy_run_steps * 1000.0f / dur : 0.0f, toy_run_peak,
+                toy_run_minlow, toy_run_mingap, toy_run_ign, (long)toy_count);
+    toy_run_steps = 0; toy_run_ign = 0; toy_run_minlow = 9999; toy_run_mingap = 9999;
+    memset(toy_win_n, 0, sizeof(toy_win_n));
   }
 
 #if KNOB_WIFI
@@ -1248,35 +2375,59 @@ void loop() {
       last_st = st;
       apply_mode();
       if (st == WL_CONNECTED) {
-        lv_label_set_text_fmt(info, FW_VERSION "  %s%s", WiFi.localIP().toString().c_str(), batt_note);
-        Serial.printf("[wifi] %s rssi %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+        snprintf(net_note, sizeof net_note, "%s", WiFi.localIP().toString().c_str());
+        DLog.printf("[wifi] %s rssi %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
       } else {
-        lv_label_set_text_fmt(info, FW_VERSION "  Wi-Fi %s%s", WiFi.getMode() == WIFI_OFF ? "off" : "...", batt_note);
-        Serial.printf("[wifi] status %d\n", (int)st);
+        snprintf(net_note, sizeof net_note, "Wi-Fi %s", WiFi.getMode() == WIFI_OFF ? "off" : "...");
+        DLog.printf("[wifi] status %d\n", (int)st);
       }
+      info_refresh();
     }
   }
 #endif
 
   // high-resolution wheel: did the host enable the Resolution Multiplier? (Windows does on enumeration)
   static int last_feat = -1;
-  if (Wheel.feat != last_feat) { last_feat = Wheel.feat; Serial.printf("[wheel] hires feature 0x%02x (V %d, H %d)\n", last_feat, Wheel.hires(false), Wheel.hires(true)); }
+  if (Wheel.feat != last_feat) { last_feat = Wheel.feat; DLog.printf("[wheel] hires feature 0x%02x (V %d, H %d)\n", last_feat, Wheel.hires(false), Wheel.hires(true)); }
+
+  // Radial: an output report from the PC = "agent alive". The content is never parsed - only the arrival time is kept,
+  // and the only effect is the mode name colour
+  {
+    uint8_t junk[16];
+    bool got_any = false;
+    while ((int)AgentHID.read(junk, sizeof junk) > 0) got_any = true;
+    if (got_any) agent_seen_t = millis();
+    static bool was_alive = false;
+    bool alive = agent_alive();
+    if (alive != was_alive) {
+      was_alive = alive;
+      apply_mode();
+      DLog.printf("[agent] pc agent %s\n", alive ? "alive" : "gone");
+    }
+  }
 
   // USB link state (grey labels while the PC is off / asleep)
   // This board does not sense VBUS: pulling the cable leaves "mounted" set and only a bus SUSPEND arrives,
   // so suspended counts as not mounted
   static int8_t last_usb = -1;
-  bool usb_ok = (bool)USB && !usb_suspended;
+  bool usb_ok = usb_live();
   if (usb_ok != last_usb) {
     last_usb = usb_ok;
     usb_ok_now = usb_ok;
     apply_mode();
-    Serial.printf("[usb] %s\n", usb_ok ? "mounted" : "not mounted");
+    DLog.printf("[usb] %s\n", usb_ok ? "mounted" : "not mounted");
   }
+
+  bat_poll(false);                             // battery voltage (every 10 s, second info line)
 
   // idle face after FACE_IDLE_MS; a touch only wakes the screen
   if (face_wake_req) { face_wake_req = false; face_show(false); last_input = millis(); }
-  if (!face_on && millis() - last_input >= FACE_IDLE_MS) face_show(true);
+  if (!face_on && !bt_ov && millis() - last_input >= FACE_IDLE_MS) face_show(true);
+
+  // BLE: pairing, link checks, advertising. Refresh the screen when the host task changed something
+  bt_loop();
+  static uint32_t seen_bt = 0;
+  if (bt_seq != seen_bt) { seen_bt = bt_seq; if (bt_inited) bt_slots_refresh(); apply_mode(); }
 
   power_loop();
   timer_loop();

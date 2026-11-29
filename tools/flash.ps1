@@ -1,7 +1,7 @@
 # Flash the knob over USB without pressing buttons (Windows, PowerShell).
 #   1) open the firmware's CDC port at 1200 baud -> the ESP32-S3 reboots into ROM download mode
 #   2) the ROM shows up as a different COM port (USB-Serial/JTAG) -> esptool writes the app there
-# First flash, or the firmware is dead (no CDC port): hold BOOT, press reset, then run with -RomPort COMx.
+# First flash, or the firmware is dead (no CDC port): get the ROM port first (README "Flash" step 1), then run with -RomPort COMx.
 #
 # usage:  powershell -File tools\flash.ps1 [-Bin knob\build\knob.ino.bin] [-RomPort COM10] [-Mac aa:bb:cc:dd:ee:ff] [-EsptoolPath ...] [-First]
 #   -First  first time over the stock firmware: also writes bootloader + partition table (BACK UP THE STOCK FLASH FIRST)
@@ -13,7 +13,7 @@ param(
   [string]$RomPort = "",
   [string]$Mac = "",
   [string]$EsptoolPath = "",
-  [switch]$First            # first flash over the stock firmware (needs -RomPort: BOOT + reset)
+  [switch]$First            # first flash over the stock firmware (needs -RomPort, see README "Flash")
 )
 $ErrorActionPreference = 'Stop'
 
@@ -37,7 +37,7 @@ function Get-KnobPorts {
 
 if (-not $RomPort) {
   $app = Get-KnobPorts | Where-Object Role -eq 'app' | Select-Object -First 1
-  if (-not $app) { throw "firmware CDC port not found - hold BOOT + press reset and pass -RomPort" }
+  if (-not $app) { throw "firmware CDC port not found - put the board in download mode (README 'Flash') and pass -RomPort" }
   Write-Host "[flash] 1200bps touch on $($app.Port)"
   $p = New-Object System.IO.Ports.SerialPort $app.Port, 1200
   # 1200 baud reboots the device at once, so Open/Close may throw - expected

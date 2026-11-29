@@ -8,7 +8,7 @@ body:
     attributes:
       label: Firmware version (펌웨어 버전)
       description: Shown on the screen and in the boot log line `[knob] fw ...`. 화면과 부팅 로그에 나옵니다.
-      placeholder: "1.1.0"
+      placeholder: "1.2.0"
     validations:
       required: true
 
@@ -19,6 +19,15 @@ body:
       options:
         - "0 (default, USB only)"
         - "1 (HTTP mode)"
+
+  - type: dropdown
+    id: link
+    attributes:
+      label: Connection (연결)
+      options:
+        - "USB"
+        - "Bluetooth"
+        - "Both / switching"
 
   - type: textarea
     id: what
@@ -32,11 +41,11 @@ body:
     id: log
     attributes:
       label: Serial log (시리얼 로그)
-      description: 115200, DTR and RTS on. 115200, DTR·RTS 켜고.
+      description: 115200, DTR and RTS on. Send `l` to dump the RAM log (also covers time on battery / Bluetooth). 115200, DTR·RTS 켜고. `l` 을 보내면 RAM 로그 (배터리·블루투스로 쓴 동안 포함).
       render: text
 
   - type: input
     id: env
     attributes:
-      label: PC OS, ESP32 core and LVGL versions (PC 운영체제·ESP32 패키지·LVGL 버전)
-      placeholder: "Windows 11, esp32 3.3.x, LVGL 9.2.2"
+      label: PC OS, ESP32 core and LVGL versions, PC agent version if Radial (PC 운영체제·ESP32 패키지·LVGL·PC agent 버전)
+      placeholder: "Windows 11, esp32 3.3.x, LVGL 9.2.2, pc_agent 0.1.0"

@@ -1,0 +1,18 @@
+# build output (build_exe.bat)
+dist/
+build/
+__pycache__/
+*.pyc
+
+# personal data: the user's own settings, usage history, logs
+# (start from config.json.sample; the exe creates config.json from it on first run)
+config.json
+config.json.prev
+config.json.tmp
+usage_log.csv
+agent.log
+agent.log.old
+.write_probe
+
+# local backups
+*.bak

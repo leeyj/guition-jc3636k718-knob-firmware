@@ -1,0 +1,164 @@
+"""config.json: load, check, resolve. Shared by the agent and the settings editor,
+so both accept exactly the same files.
+
+check(cfg) -> Settings, or raises ConfigError with a message for the user.
+"""
+import json
+import os
+import re
+
+import actions
+import paths
+
+CONFIG_PATH = paths.CONFIG_PATH
+
+KEY_MS_MAX = 1000     # sending blocks the window thread; keep it short
+SLOTS_MAX = 12
+DEFAULT_HOLD_MS, DEFAULT_GAP_MS = 0, 30
+_HEX4 = re.compile(r"^[0-9A-Fa-f]{4}$")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+class Settings:
+    """What the agent uses. Times in seconds."""
+    def __init__(self, cfg, hotkey, hk, idle_s, base_px, sets):
+        self.cfg = cfg
+        self.hotkey = hotkey          # text, e.g. "alt+`"
+        self.hk_mods, self.hk_vk = hk
+        self.idle_s = idle_s
+        self.base_px = base_px
+        self.sets = sets              # [(name, slots)]; slots = dicts: label, icon, keys, timing=(hold_s, gap_s)
+
+
+def load(path=None):
+    path = path or CONFIG_PATH
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"config.json is not valid JSON (line {e.lineno}): {e.msg}")
+
+
+def _num(d, key, default, lo, hi, where):
+    v = d.get(key, default)
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
+        raise ConfigError(f"{where}: {key} must be a number {lo}~{hi}, got {v!r}")
+    return v
+
+
+def _timing(d, base, where):
+    """base = (hold_ms, gap_ms); 'key_timing' object or the slot itself may override."""
+    return (_num(d, "hold_ms", base[0], 0, KEY_MS_MAX, where),
+            _num(d, "gap_ms", base[1], 0, KEY_MS_MAX, where))
+
+
+def _obj(v, where):
+    if not isinstance(v, dict):
+        raise ConfigError(f"{where} must be an object")
+    return v
+
+
+def check(cfg):
+    _obj(cfg, "config")
+    hotkey = cfg.get("hotkey", "ctrl+alt+q")
+    try:
+        hk = actions.hotkey_spec(hotkey)
+    except (ValueError, AttributeError) as e:
+        raise ConfigError(f"hotkey: {e}")
+    if hk[0] == 0:
+        raise ConfigError("hotkey: needs at least one of ctrl / alt / shift / win")
+    idle_s = float(_num(cfg, "idle_close_s", 3, 0.5, 60, "config"))
+    base_px = int(_num(cfg, "size_px", 300, 150, 800, "config"))
+    top = _timing(_obj(cfg.get("key_timing", {}), "key_timing"), (DEFAULT_HOLD_MS, DEFAULT_GAP_MS), "key_timing")
+
+    sets = cfg.get("sets")
+    if not isinstance(sets, list) or not sets:
+        raise ConfigError("sets: needs at least one set")
+    out_sets = []
+    for si, st in enumerate(sets):
+        where = f"set {si + 1}"
+        _obj(st, where)
+        name = st.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError(f"{where}: name is empty")
+        where = f"set '{name}'"
+        base = _timing(_obj(st.get("key_timing", {}), where + " key_timing"), top, where + " key_timing")
+        slots = st.get("slots")
+        if not isinstance(slots, list) or not 1 <= len(slots) <= SLOTS_MAX:
+            raise ConfigError(f"{where}: needs 1~{SLOTS_MAX} slots")
+        out = []
+        for i, s in enumerate(slots):
+            sw = f"{where} slot {i + 1}"
+            _obj(s, sw)
+            label = s.get("label")
+            if not isinstance(label, str) or not label.strip():
+                raise ConfigError(f"{sw}: label is empty")
+            icon = s.get("icon", "")
+            if icon and not (isinstance(icon, str) and _HEX4.match(icon)):
+                raise ConfigError(f"{sw}: icon must be 4 hex digits, got {icon!r}")
+            keys = s.get("keys")
+            if not isinstance(keys, str):
+                raise ConfigError(f"{sw}: keys is empty")
+            try:
+                if not actions.parse(keys):
+                    raise ValueError("keys is empty")
+            except ValueError as e:
+                raise ConfigError(f"{sw} ({label}): {e}")
+            hold, gap = _timing(s, base, sw)
+            out.append({"label": label, "icon": icon, "keys": keys, "timing": (hold / 1000.0, gap / 1000.0)})
+        out_sets.append((name, out))
+    return Settings(cfg, hotkey, hk, idle_s, base_px, out_sets)
+
+
+def dumps(cfg):
+    """JSON text kept hand-editable: one slot per line."""
+    def one(v):
+        return json.dumps(v, ensure_ascii=False)
+
+    lines = ["{"]
+    keys = list(cfg.keys())
+    for ki, k in enumerate(keys):
+        end = "," if ki < len(keys) - 1 else ""
+        if k != "sets":
+            lines.append(f"  {one(k)}: {one(cfg[k])}{end}")
+            continue
+        lines.append('  "sets": [')
+        for si, st in enumerate(cfg["sets"]):
+            lines.append("    {")
+            sk = list(st.keys())
+            for j, kk in enumerate(sk):
+                e2 = "," if j < len(sk) - 1 else ""
+                if kk != "slots":
+                    lines.append(f"      {one(kk)}: {one(st[kk])}{e2}")
+                    continue
+                lines.append('      "slots": [')
+                for i, s in enumerate(st["slots"]):
+                    lines.append(f"        {one(s)}{',' if i < len(st['slots']) - 1 else ''}")
+                lines.append(f"      ]{e2}")
+            lines.append("    }" + ("," if si < len(cfg["sets"]) - 1 else ""))
+        lines.append(f"  ]{end}")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def save(cfg, path=None):
+    """check, then write atomically (tmp + replace). Previous file -> config.json.prev"""
+    path = path or CONFIG_PATH
+    check(cfg)
+    text = dumps(cfg)
+    if json.loads(text) != cfg:  # the formatter must not change content
+        raise ConfigError("internal: formatted JSON differs from data")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    if os.path.exists(path):
+        prev = path + ".prev"
+        try:
+            with open(path, "rb") as src, open(prev, "wb") as dst:
+                dst.write(src.read())
+        except OSError:
+            pass
+    os.replace(tmp, path)

@@ -1,0 +1,129 @@
+"""Radial menu image (Pillow, RGBA). Dark disc, icons around the rim,
+selected slot = soft bubble + blue arc, center = set name / icon / label / keys."""
+import math
+import os
+
+from PIL import Image, ImageDraw, ImageFont
+
+FONTS = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+ICON_FONT = next((p for p in (os.path.join(FONTS, "SegoeIcons.ttf"),
+                              os.path.join(FONTS, "segmdl2.ttf")) if os.path.exists(p)), None)
+TEXT_FONT = os.path.join(FONTS, "malgun.ttf")
+TEXT_BOLD = os.path.join(FONTS, "malgunbd.ttf")
+
+SS = 3  # supersampling factor for smooth edges
+
+# Colors are opaque RGB pre-mixed over the disc; transparency comes only from the disc mask.
+# (ImageDraw overwrites RGBA pixels instead of blending, so no per-shape alpha.)
+BG = (28, 28, 30)
+DISC_ALPHA = 238
+RIM = (46, 46, 49)
+ICON = (178, 178, 184)
+ICON_SEL = (255, 255, 255)
+BUBBLE = (58, 58, 62)
+ACCENT = (10, 132, 255)
+TEXT = (245, 245, 247)
+SUB = (152, 152, 160)
+
+_font_cache = {}
+
+
+def _font(path, px):
+    key = (path, px)
+    f = _font_cache.get(key)
+    if f is None:
+        f = ImageFont.truetype(path, px)
+        _font_cache[key] = f
+    return f
+
+
+def _fit_text(d, text, path, px, max_w):
+    while px > 8:
+        f = _font(path, px)
+        if d.textlength(text, font=f) <= max_w:
+            return f
+        px -= max(1, px // 12)
+    return _font(path, px)
+
+
+def _glyph(code):
+    try:
+        return chr(int(code, 16))
+    except (TypeError, ValueError):
+        return "?"
+
+
+def pretty_keys(keys):
+    out = []
+    for chord in keys.split(","):
+        out.append("+".join(p.strip().capitalize() if len(p.strip()) > 1 else p.strip().upper()
+                            for p in chord.split("+")))
+    return " , ".join(out)
+
+
+def render(set_name, slots, sel, diameter):
+    S = diameter * SS
+    c = S / 2
+    R = c - 2 * SS
+    im = Image.new("RGB", (S, S), BG)
+    d = ImageDraw.Draw(im)
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).ellipse([c - R, c - R, c + R, c + R], fill=DISC_ALPHA)
+    rim_w = max(1, int(R * 0.035))
+    d.ellipse([c - R + 1, c - R + 1, c + R - 1, c + R - 1], outline=RIM, width=max(1, SS))
+
+    n = max(1, len(slots))
+    step = 360 / n
+    ring = R * 0.76
+    icon_px = int(R * 0.13)
+    bub = R * 0.135
+    ifont = _font(ICON_FONT, icon_px) if ICON_FONT else None
+
+    for i, s in enumerate(slots):
+        ang = -90 + i * step
+        x = c + ring * math.cos(math.radians(ang))
+        y = c + ring * math.sin(math.radians(ang))
+        if i == sel:
+            d.ellipse([x - bub, y - bub, x + bub, y + bub], fill=BUBBLE)
+            gap = min(4.0, step * 0.08)
+            inset = rim_w / 2 + SS
+            d.arc([c - R + inset, c - R + inset, c + R - inset, c + R - inset],
+                  start=ang - step / 2 + gap, end=ang + step / 2 - gap, fill=ACCENT, width=rim_w)
+        if ifont:
+            d.text((x, y), _glyph(s.get("icon")), font=ifont, anchor="mm",
+                   fill=ICON_SEL if i == sel else ICON)
+
+    if slots:
+        s = slots[sel]
+        inner_w = R * 1.0
+        d.text((c, c - R * 0.33), set_name, font=_fit_text(d, set_name, TEXT_FONT, int(R * 0.075), inner_w),
+               anchor="mm", fill=SUB)
+        if ICON_FONT:
+            d.text((c, c - R * 0.11), _glyph(s.get("icon")), font=_font(ICON_FONT, int(R * 0.19)),
+                   anchor="mm", fill=ICON_SEL)
+        label = s.get("label", "")
+        d.text((c, c + R * 0.11), label, font=_fit_text(d, label, TEXT_BOLD, int(R * 0.105), inner_w),
+               anchor="mm", fill=TEXT)
+        hint = pretty_keys(s.get("keys", ""))
+        d.text((c, c + R * 0.27), hint, font=_fit_text(d, hint, TEXT_FONT, int(R * 0.07), inner_w),
+               anchor="mm", fill=SUB)
+
+    im.putalpha(mask)
+    return im.resize((diameter, diameter), Image.LANCZOS)
+
+
+if __name__ == "__main__":
+    # preview: python draw.py -> preview.png
+    import json
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "config.json"), encoding="utf-8") as f:
+        cfg = json.load(f)
+    st = cfg["sets"][0]
+    sel = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+    bg = Image.new("RGBA", (360, 360), (230, 230, 230, 255))
+    img = render(st["name"], st["slots"], sel, 300)
+    bg.alpha_composite(img, (30, 30))
+    out = os.path.join(here, "preview.png")
+    bg.save(out)
+    print(out)

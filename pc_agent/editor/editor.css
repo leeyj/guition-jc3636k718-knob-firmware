@@ -1,0 +1,148 @@
+:root {
+  --bg: #1c1c1e;
+  --card: #2c2c2e;
+  --field: #3a3a3c;
+  --line: #48484a;
+  --text: #f5f5f7;
+  --sub: #98989f;
+  --accent: #0a84ff;
+  --danger: #ff453a;
+  --ok: #30d158;
+  --rec: #ff9f0a;
+  --radius: 10px;
+  --icon-font: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--text);
+  font: 14px/1.4 "Malgun Gothic", "Segoe UI", sans-serif;
+  display: flex; flex-direction: column;
+}
+h1 { font-size: 16px; margin: 0; font-weight: 600; }
+h2 { font-size: 13px; margin: 0 0 10px; color: var(--sub); font-weight: 600; }
+h3 { font-size: 12px; margin: 14px 0 6px; color: var(--sub); font-weight: 600; }
+code, .mono { font-family: Consolas, "Cascadia Mono", monospace; }
+small { font-size: 12px; }
+.hint { color: var(--sub); display: block; margin-top: 6px; }
+.err { color: var(--danger); min-height: 0; display: block; }
+.err:empty { display: none; }
+
+.bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 16px; border-bottom: 1px solid var(--line);
+}
+.bar h1 { margin-right: auto; }
+.status { color: var(--sub); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status.ok { color: var(--ok); }
+.status.bad { color: var(--danger); }
+
+button {
+  font: inherit; color: var(--text); background: var(--field);
+  border: 1px solid transparent; border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  white-space: nowrap; flex-shrink: 0;
+}
+button:hover { border-color: var(--line); }
+button:disabled { opacity: .4; cursor: default; }
+button.primary { background: var(--accent); }
+button.ghost { background: transparent; border-color: var(--line); }
+button.small { padding: 3px 9px; font-size: 12px; }
+button.icon-only { padding: 4px 7px; background: transparent; color: var(--sub); }
+button.icon-only:hover { color: var(--text); }
+button.danger:hover { color: var(--danger); }
+button.rec.on { background: var(--rec); color: #000; }
+
+input {
+  font: inherit; color: var(--text); background: var(--field);
+  border: 1px solid transparent; border-radius: 7px; padding: 6px 8px; width: 100%; min-width: 0;
+}
+input:focus { outline: none; border-color: var(--accent); }
+input.bad { border-color: var(--danger); }
+input[type=number] { text-align: right; }
+input::placeholder { color: #6e6e73; }
+
+.layout {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: 260px 1fr 280px; gap: 14px; padding: 14px 16px;
+}
+.card { background: var(--card); border-radius: var(--radius); padding: 14px; min-width: 0; }
+.side { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.side .grow { flex: 1; min-height: 0; overflow: auto; }
+.main { display: flex; flex-direction: column; min-height: 0; }
+.head { display: flex; align-items: center; gap: 8px; }
+.head h2 { margin: 0 auto 0 0; }
+
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.field > span { color: var(--sub); font-size: 12px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.keyrow { display: flex; gap: 6px; }
+
+.sets { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.sets li {
+  display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 10px;
+  border-radius: 8px; cursor: pointer;
+}
+.sets li:hover { background: var(--field); }
+.sets li.cur { background: var(--field); box-shadow: inset 3px 0 0 var(--accent); }
+.sets li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sets li .count { color: var(--sub); font-size: 12px; }
+.sets li .tag { color: var(--accent); font-size: 11px; }
+
+.set-head { display: flex; gap: 10px; align-items: flex-end; }
+.set-head .grow { flex: 1; }
+.set-head .narrow { width: 100px; }
+
+.slots-head, .slots li {
+  display: grid; grid-template-columns: 24px 48px minmax(90px, 1fr) minmax(160px, 1.5fr) 60px 60px 28px;
+  gap: 6px; align-items: start;
+}
+.slots-head { color: var(--sub); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.slots { list-style: none; margin: 0; padding: 4px 0; overflow-x: hidden; overflow-y: auto; flex: 1; min-height: 0; }
+.slots li { padding: 6px 8px; border-radius: 8px; }
+.slots li.sel { background: rgba(10, 132, 255, .12); }
+.slots li .order { display: flex; flex-direction: column; }
+.slots li .order button { padding: 0 4px; line-height: 16px; font-size: 11px; }
+.slots-foot .hint { flex: 1; }
+.slots-foot { display: flex; align-items: center; gap: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.slots-foot .hint { margin: 0; }
+
+.glyph-btn {
+  font-family: var(--icon-font); font-size: 20px; width: 48px; height: 34px;
+  display: flex; align-items: center; justify-content: center; padding: 0;
+}
+.glyph-btn .code { display: none; }
+.keycell .keyrow input { flex: 1; }
+
+.preview { display: flex; flex-direction: column; }
+.disc {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: repeating-conic-gradient(#333 0 25%, #3c3c3e 0 50%) 0 0 / 16px 16px;
+  border-radius: 8px; min-height: 280px;
+}
+.disc img { width: 100%; max-width: 260px; height: auto; }
+.disc img[src=""] { display: none; }
+.disc .err { padding: 12px; text-align: center; }
+
+dialog {
+  background: var(--card); color: var(--text); border: 1px solid var(--line);
+  border-radius: 12px; padding: 0; width: min(860px, 92vw); max-height: 84vh;
+}
+dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.dlg { padding: 16px; display: flex; flex-direction: column; max-height: 84vh; }
+.dlg .head input { width: 200px; }
+.glyphs {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px;
+  overflow: auto;
+}
+#icon-fav { overflow: visible; flex-shrink: 0; }
+#icon-all { max-height: 46vh; }
+.glyphs button {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 6px 2px; background: transparent;
+}
+.glyphs button:hover, .glyphs button.cur { background: var(--field); }
+.glyphs button.cur { border-color: var(--accent); }
+.glyphs .g { font-family: var(--icon-font); font-size: 22px; line-height: 26px; }
+.glyphs .c { font: 10px Consolas, monospace; color: var(--sub); }
+.glyphs .n { font-size: 10px; color: var(--sub); white-space: nowrap; overflow: hidden; max-width: 60px; }

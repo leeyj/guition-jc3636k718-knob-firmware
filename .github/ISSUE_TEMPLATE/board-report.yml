@@ -1,5 +1,5 @@
 name: Board report (보드 보고)
-description: Tell me how your board behaved — first flash over stock firmware, USB-C orientation, different pins. 내 보드에서 어땠는지 알려 주세요.
+description: Tell me how your board behaved — first flash over stock firmware, entering download mode, different pins. 내 보드에서 어땠는지 알려 주세요.
 title: "[board] "
 labels: ["hardware"]
 body:
@@ -15,7 +15,7 @@ body:
       label: What are you reporting? (무엇을 알려 주시나요?)
       options:
         - label: First flash over the stock firmware (`-First` / esptool, 3 files) — 기본 펌웨어 위 첫 굽기
-        - label: USB-C orientation (flipping reaches the ESP32 or not) — USB-C 뒤집기
+        - label: Download mode / esptool could not connect (BOOT button, power switch) — 다운로드 모드·esptool 연결
         - label: Pins differ from the README table — 핀이 README 표와 다름
         - label: Just "it works on my board" — 그냥 "내 보드에서 됨"
 
@@ -23,13 +23,13 @@ body:
     id: board
     attributes:
       label: Board / seller / revision marking (보드·판매처·판 표기)
-      placeholder: e.g. Waveshare ESP32-S3-Knob-Touch-LCD-1.8, bought 2026-10, PCB marking "..."
+      placeholder: e.g. Guition JC3636K718, bought 2026-10, PCB marking "..."
 
   - type: textarea
     id: chip
     attributes:
-      label: "`esptool --port COMx chip-id` output, per USB-C orientation (방향별 chip-id 출력)"
-      description: Say which orientation and cable (C-to-C / A-to-C). 꽂은 방향과 케이블 종류도 적어 주세요.
+      label: "`esptool --port COMx chip-id` output (chip-id 출력)"
+      description: Also say whether esptool connected as delivered or only after BOOT + power on. 받은 그대로 붙었는지, BOOT 누르고 켜야 했는지도 적어 주세요.
       render: text
 
   - type: dropdown
@@ -47,7 +47,7 @@ body:
     id: bootlog
     attributes:
       label: Boot log (부팅 로그)
-      description: Serial 115200 with DTR and RTS on. The lines starting with `[knob]`, `[i2c]`, `[lcd]`, `[led]`, `[usb]` are enough. 시리얼 115200, DTR·RTS 켜고.
+      description: Serial 115200 with DTR and RTS on. The lines starting with `[knob]`, `[i2c]`, `[lcd]`, `[led]`, `[usb]`, `[bt]` are enough. 시리얼 115200, DTR·RTS 켜고.
       render: text
 
   - type: textarea

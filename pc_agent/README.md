@@ -1,0 +1,104 @@
+# PC agent — radial menu for the knob (Windows)
+
+**Version 0.1.0** · [한국어](README.ko.md)
+
+Turn the knob in **Radial** mode and a round menu of shortcuts opens on your PC screen.
+Turn to choose, tap the knob screen to run, swipe sideways on the knob to switch sets
+(e.g. "PowerPoint align" / "Excel"). It also works without the knob: a hotkey (`Alt+``) opens the
+same menu, the mouse wheel chooses, the hotkey again runs it.
+
+```
+knob (Radial mode)  --USB vendor HID: turn / tap / swipe events-->  pc_agent  --keys from config.json-->  active app
+```
+
+- The knob sends **events only**, never keys. Which keys are sent is decided by your `config.json` on the PC.
+- Radial works over **USB only** (not Bluetooth). The knob name turns grey, `Radial (no agent)`, while the agent is not running.
+- The screen text of the agent and the settings window is currently **Korean only**. English UI on request.
+
+## Requirements
+
+- Windows 11 (Windows 10 not tested)
+- Python 3.12 (to run from source or to build the exe)
+- Knob firmware 1.2.0 or later (the `Radial` mode)
+- Settings window: Microsoft Edge WebView2 runtime (preinstalled on Windows 11)
+
+## Run from source
+
+```
+cd pc_agent
+py -3.12 -m pip install -r requirements.txt
+pythonw agent.py          # normal use: no console, tray icon. Output goes to agent.log (rotated at 1 MB)
+python agent.py           # debugging: output in the console, Ctrl+C to quit
+python config_editor.py   # settings window. Saving makes a running agent reload within 1 s
+python hid_log.py         # print knob events only (sends no keys). --list = list the HID collections
+```
+
+- First start: if there is no `config.json`, it is copied from `config.json.sample` (two example sets).
+- Tray icon: left click = settings, right click = menu (current set, hotkey, knob connected or not,
+  open settings, reload settings, quit). Windows 11 hides new icons under `^` — drag it onto the taskbar.
+- Only one agent at a time (a second one shows "already running" and exits).
+- `t0_mouse.py` is the hotkey-only version (no knob). Do not run it together with `agent.py` (same hotkey).
+
+### Using it
+
+| Input | Menu closed | Menu open |
+|---|---|---|
+| knob turn | open | move selection (clockwise = next) |
+| knob tap | nothing | run the selected slot |
+| knob swipe | open with the next / previous set | switch set |
+| `Alt+`` | open | run the selected slot (sent when you release the key) |
+| mouse wheel | — | move selection |
+| `Esc` / `idle_close_s` without input | — | close |
+
+On start the first set is used; the current set is not saved. Swipe: finger left = next set, right = previous (wraps).
+
+## Build an exe (PCs without Python)
+
+```
+build_exe.bat            # dist\desk_agent\desk_agent.exe  (folder, ~20 MB) - recommended
+build_exe.bat onefile    # dist\desk_agent.exe               (single file, ~10 MB)
+```
+
+- Installs pinned versions into a temporary venv, builds with `desk_agent.spec`, deletes the venv.
+- One exe does both: `desk_agent.exe` = agent (tray), `desk_agent.exe --settings` = settings window.
+- Files it writes live **next to the exe**: `config.json`, `usage_log.csv`, `agent.log`.
+  If that folder is not writable (e.g. Program Files): `%LOCALAPPDATA%\desk_agent`.
+- Start at login: put a shortcut in `shell:startup`.
+- The exe is **not signed**. SmartScreen may warn about a downloaded copy, and security software (EDR etc.)
+  may block it. Building it yourself from this source is the intended way; no prebuilt exe is published (yet).
+- The folder build does not unpack to `%TEMP%` at start, which security software tends to like better.
+
+## config.json
+
+Edit with the settings window, or by hand (a running agent reloads within 1 s; on an error the previous settings stay).
+
+```json
+{"label": "Screenshot", "icon": "E722", "keys": "win+shift+s"}
+```
+
+- `label` — shown in the middle. Long labels get a smaller font (keep it short).
+- `keys` — `+` = together, `,` = one after another. E.g. `ctrl+shift+l`, `alt,h,o,i` (Office ribbon keys)
+  - modifiers: `ctrl` `shift` `alt` `win`
+  - named keys: `space enter tab esc backspace delete insert home end pgup pgdn left up right down f1`..`f24` `apps`
+  - symbols: `=` `-` `.` `/` `;` `'` `[` `]` `\` `` ` ``, comma = `comma`, the `+` key = `plus`
+  - an unknown name is reported at start (the agent does not run with a broken file)
+- Timing (ms, 0..1000): `hold_ms` = how long each key is held, `gap_ms` = pause between `,` steps.
+  Set per slot, per set (`"key_timing": {...}`) or at the top; the closest one wins. Default 0 / 30.
+  If ribbon keys (`alt,h,...`) get cut off, raise `gap_ms` first.
+- `icon` — a Segoe Fluent Icons code point (4 hex digits), e.g. `E7A7` undo, `E8C8` copy, `E77F` paste,
+  `E74E` save, `E722` camera, `E721` search, `E710` add, `E74D` delete, `E71C` filter, `E713` settings.
+  Full list: Microsoft Learn, "Segoe Fluent Icons font". The settings window has a picker (`editor/glyphs.json`).
+- Slots per set: up to 12, 4–8 look best.
+- Top level: `hotkey` (menu key), `idle_close_s` (auto close, seconds), `size_px` (diameter at 100 % scaling).
+- Preview without the agent: `python draw.py 2` → `preview.png` (2 = selected slot, from 0).
+
+## What it does and does not do
+
+- Sends keys with `SendInput`, only the ones written in `config.json`, only when you run a slot.
+- Reads only vendor HID reports from the knob (VID `303A`, usage page `FF00`, report ID 6). Once a second it writes
+  an output report so the knob can show "agent alive"; the knob does not read its content.
+- No network use. The exe is built without OpenSSL.
+- `usage_log.csv` (local only): time, open / run / cancel / timeout, slot label, the foreground app's exe name
+  (no window titles). Delete it whenever you like; it is in `.gitignore`.
+- Keys do not reach apps running as administrator. The menu does not appear over the lock / UAC screen or
+  exclusive full-screen games.

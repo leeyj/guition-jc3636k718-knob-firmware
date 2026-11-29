@@ -1,0 +1,155 @@
+"""T2: radial menu driven by the desk knob (Radial mode, vendor HID) -- plus the T0 hotkey/wheel path.
+
+  dial turn (menu closed) = open menu        dial turn (open) = move selection (clockwise = next)
+  dial tap  (open)        = run selected     dial tap (closed) = nothing
+  idle_close_s without input = close. Hotkey + mouse wheel work as in t0_mouse.py.
+
+Run:  python agent.py   (instead of t0_mouse.py -- both register the same hotkey). Ctrl+C to quit.
+Log:  usage_log.csv -- dial actions are logged as 'open/dial', 'run/dial', ...
+The knob only sends turn/tap events; which keys get sent is decided here (config.json) only.
+"""
+import ctypes as C
+import os
+import queue
+import threading
+import time
+
+import hid_log
+import overlay
+import cfgcheck
+import paths
+import t0_mouse
+from overlay import user32
+
+WM_APP_DIAL = 0x8002
+WM_APP_KNOB = 0x8003  # knob connected / lost -> tray tip
+EV_TURN, EV_TAP, EV_SWIPE = 1, 2, 3  # SWIPE (fw 29w): delta +1 = finger left = next set
+# output report: Report ID + 63 bytes. The dial does not read the content -- arrival alone means 'agent alive'
+ALIVE_REPORT = [hid_log.REPORT_ID, 1] + [0] * 62
+ALIVE_EVERY_S = 1.0
+
+_orig_log = t0_mouse.log_event
+
+
+class Agent(t0_mouse.T0):
+    def __init__(self, cfg):
+        self.knob = False  # set before super(): the tray tip reads it
+        super().__init__(cfg)
+        self.src = "key"  # who opened the current menu: 'key' (hotkey/wheel) or 'dial'
+        self.events = queue.Queue()
+        t0_mouse.log_event = self._log
+        threading.Thread(target=self._hid_thread, daemon=True).start()
+
+    def _log(self, event, label=""):
+        _orig_log(event + ("/dial" if self.src == "dial" else ""), label)
+
+    # ---- dial (reader thread: only queues + wakes the window thread) ----
+    def _hid_thread(self):
+        said_wait = False
+        while True:
+            h = hid_log.open_knob()
+            if h is None:
+                if not said_wait:
+                    print("[agent] knob not found - waiting (USB, Radial mode needs no setup)", flush=True)
+                    said_wait = True
+                time.sleep(2)
+                continue
+            said_wait = False
+            print("[agent] knob connected", flush=True)
+            self._set_knob(True)
+            last_seq = None
+            last_beat = 0.0
+            try:
+                while True:
+                    now = time.monotonic()
+                    if now - last_beat >= ALIVE_EVERY_S:  # 'agent alive' -> dial name line white (fw 29v)
+                        last_beat = now
+                        h.write(ALIVE_REPORT)
+                    data = h.read(64, 250)
+                    if not data:
+                        continue
+                    ev = hid_log.parse(data)
+                    if ev is None or ev[3] != hid_log.PROTO_VER:
+                        continue
+                    kind, delta, seq, _ = ev
+                    if seq == last_seq:
+                        continue
+                    last_seq = seq
+                    self.events.put((kind, delta))
+                    user32.PostMessageW(self.ov.hwnd, WM_APP_DIAL, 0, 0)
+            except OSError as e:
+                print(f"[agent] knob lost ({e}) - reconnecting", flush=True)
+            finally:
+                h.close()
+                self._set_knob(False)
+
+    def _set_knob(self, on):  # reader thread -> window thread
+        self.knob = on
+        user32.PostMessageW(self.ov.hwnd, WM_APP_KNOB, 0, 0)
+
+    def tray_tip(self):
+        return super().tray_tip() + (" · 다이얼 연결됨" if self.knob else " · 다이얼 없음")
+
+    def tray_items(self):
+        items = super().tray_items()
+        items.insert(2, (0, "다이얼: " + ("연결됨" if self.knob else "없음 (USB · Radial 모드)")))
+        return items
+
+    def _dial(self, kind, delta):
+        if self.pending is not None:  # keys still being sent
+            return
+        if kind == EV_TURN:
+            if not self.open:
+                self.src = "dial"
+                self.open_menu()  # first turn only opens; selection starts at slot 0
+                return
+            self.sel = (self.sel + delta) % len(self.slots)
+            self.last_input = time.monotonic()
+            self.ov.set_image(self.frame(self.sel), alpha=255 if self.fade_i >= len(t0_mouse.FADE_STEPS)
+                              else t0_mouse.FADE_STEPS[self.fade_i])
+        elif kind == EV_SWIPE and delta in (1, -1):
+            if len(self.sets) < 2:
+                return
+            self.switch_set(delta)
+            self.src = "dial"
+            self._log("set", self.set_name)
+            if not self.open:
+                self.open_menu()  # show which set is now active; idle close as usual
+            else:
+                self.last_input = time.monotonic()
+                self.ov.set_image(self.frame(self.sel), alpha=255 if self.fade_i >= len(t0_mouse.FADE_STEPS)
+                                  else t0_mouse.FADE_STEPS[self.fade_i])
+        elif kind == EV_TAP and self.open:
+            self.run_selected()
+
+    def _on_message(self, hwnd, msg, wp, lp):
+        if msg == WM_APP_KNOB:
+            self.tray.set_tip(self.tray_tip())
+            return 0
+        if msg == WM_APP_DIAL:
+            while True:
+                try:
+                    kind, delta = self.events.get_nowait()
+                except queue.Empty:
+                    break
+                self._dial(kind, delta)
+            return 0
+        if msg == t0_mouse.WM_HOTKEY and wp == t0_mouse.HK_MAIN and not self.open:
+            self.src = "key"
+        return super()._on_message(hwnd, msg, wp, lp)
+
+
+def main():
+    t0_mouse.log_to_file_if_no_console()
+    t0_mouse.ensure_single_instance()
+    paths.ensure_config()
+    overlay.enable_dpi_awareness()
+    try:
+        a = Agent(cfgcheck.load())
+    except cfgcheck.ConfigError as e:
+        raise SystemExit(f"config.json: {e}")
+    a.run()
+
+
+if __name__ == "__main__":
+    main()

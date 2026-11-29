@@ -1,7 +1,8 @@
 /**
  * @file lv_conf.h
- * Knob firmware: LVGL 9.2.2 lv_conf_template.h with only two changes -
- * content enabled (#if 1) and LV_FONT_MONTSERRAT_24 = 1.
+ * Knob firmware: LVGL 9.2.2 lv_conf_template.h with only three changes -
+ * content enabled (#if 1), LV_FONT_MONTSERRAT_24 = 1, and the LV_MEM pool allocated in PSRAM
+ * (LV_MEM_POOL_INCLUDE / LV_MEM_POOL_ALLOC, needed since 1.2.0 for Bluetooth).
  * Configuration file for v9.2.2
  */
 
@@ -66,6 +67,9 @@
     #if LV_MEM_ADR == 0
         #undef LV_MEM_POOL_INCLUDE
         #undef LV_MEM_POOL_ALLOC
+        /* Knob firmware: the 64 KB pool lives in PSRAM - the BLE stack needs the internal RAM */
+        #define LV_MEM_POOL_INCLUDE "esp_heap_caps.h"
+        #define LV_MEM_POOL_ALLOC(size) heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
     #endif
 #endif  /*LV_USE_STDLIB_MALLOC == LV_STDLIB_BUILTIN*/
 
