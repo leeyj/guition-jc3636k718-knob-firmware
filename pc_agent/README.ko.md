@@ -2,7 +2,7 @@
 
 **버전 0.1.0** · [English](README.md)
 
-<img src="../docs/screens/agent-menu.png" width="240" alt="원형 메뉴">
+<img src="../docs/screens/agent-in-use.png" width="640" alt="PowerPoint 위에 뜬 원형 메뉴">
 
 다이얼을 **Radial** 모드로 두고 돌리면 PC 화면에 단축키 원형 메뉴가 뜹니다.
 돌려서 고르고, 다이얼 화면을 탭하면 실행, 다이얼 위를 가로로 쓸면 세트가 바뀝니다
@@ -71,6 +71,11 @@ build_exe.bat onefile    # dist\desk_agent.exe               (한 파일, 약 10
 - 폴더째 판은 켤 때 `%TEMP%` 에 풀지 않아 보안 프로그램이 덜 의심하는 편입니다.
 
 ## config.json
+
+**칸마다 어떤 키든, 키 여러 개를 차례로 누르는 것이든 넣을 수 있습니다** — agent 의 핵심입니다. 설정 화면에서 '녹화' 를 누르고
+키를 치거나 직접 적고, 오른쪽 미리 보기로 메뉴 모양을 바로 봅니다.
+
+<img src="../docs/screens/agent-settings.png" width="760" alt="설정 화면: 세트, 칸마다 아이콘·이름·키, 미리 보기">
 
 설정 화면으로 고치거나 손으로 고칩니다 (켜져 있는 agent 가 1초 안에 다시 읽고, 틀리면 이전 설정을 그대로 씀).
 

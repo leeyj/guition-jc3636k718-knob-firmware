@@ -116,6 +116,8 @@ Tested: Windows 11. Other hosts: please report in an issue.
 turn / tap / swipe events (a vendor HID report); the agent decides which keys to send from its own `config.json`.
 The knob name turns grey (`Radial (no agent)`) while the agent is not running. See [pc_agent/README.md](pc_agent/README.md).
 
+<img src="docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint: one knob turn picks an align command for the selected shapes">
+
 ### Safety choices
 
 Wi-Fi off by default, no OTA, no listening ports, **no HID keyboard** on USB or Bluetooth (the mouse only sends

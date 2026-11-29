@@ -111,6 +111,8 @@ USB 가 안 꽂혀 있으면 PC volume·Scroll·Media 는 고른 칸의 기기�
 돌림·탭·쓸기 사건(벤더 HID 보고서)만 보내고, 무슨 키를 보낼지는 agent 의 `config.json` 이 정합니다.
 agent 가 꺼져 있으면 이름줄이 회색 (`Radial (no agent)`) 입니다.
 
+<img src="docs/screens/agent-in-use.png" width="640" alt="PowerPoint 위에 뜬 원형 메뉴: 다이얼을 돌려 고른 도형 정렬 명령을 고름">
+
 ### 안전 선택
 
 Wi-Fi 기본 꺼짐, OTA 없음, 듣는 포트 없음, USB·블루투스 모두 **HID 키보드 없음** (마우스는 휠 값만 보냄).

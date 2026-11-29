@@ -2,7 +2,7 @@
 
 **Version 0.1.0** · [한국어](README.ko.md)
 
-<img src="../docs/screens/agent-menu.png" width="240" alt="radial menu">
+<img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">
 
 Turn the knob in **Radial** mode and a round menu of shortcuts opens on your PC screen.
 Turn to choose, tap the knob screen to run, swipe sideways on the knob to switch sets
@@ -71,6 +71,11 @@ build_exe.bat onefile    # dist\desk_agent.exe               (single file, ~10 M
 - The folder build does not unpack to `%TEMP%` at start, which security software tends to like better.
 
 ## config.json
+
+**Any key or key sequence can go on a slot** — that is the point of the agent. Record it in the settings window
+(press the keys) or type it; the preview on the right shows the menu as it will look.
+
+<img src="../docs/screens/agent-settings.png" width="760" alt="settings window: sets, slots with icon, name and keys, live preview">
 
 Edit with the settings window, or by hand (a running agent reloads within 1 s; on an error the previous settings stay).
 
