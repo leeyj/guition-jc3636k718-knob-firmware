@@ -93,6 +93,7 @@ Connected to ESP32-S3 on COM5:
 Chip type:          ESP32-S3 (QFN56) (revision v0.2)
 ```
 
+> A line `Warning: ESP32-S3 has no chip ID. Reading MAC address instead.` further down is normal.
 > The first run can take a few seconds while antivirus / Windows checks `esptool.exe`.
 
 ## 4. Back up the original firmware (do not skip)

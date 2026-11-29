@@ -46,7 +46,7 @@ Hardware notes that cost me time:
   31 detents per turn, no push button.
 - **GPIO 0 (LED ring) is a boot strapping pin** and is also wired to a BOOT button on the bottom board — it sits inside
   the small hole next to the USB-C port (press it with a pin while switching power on = download mode; it is often called "reset"). The firmware holds GPIO 0 high in deep sleep.
-- **No reset button:** the power slide switch on the base is the reset.
+- **No reset button:** the power slide switch (PWR, on the side) is the reset.
 - **Haptics feel much better in LRA mode, library 6** (effect 7 "Soft Bump" for detents).
 - **The board does not sense VBUS:** pulling the USB cable only produces a bus SUSPEND, the stack still says "mounted".
   Treat suspended as unplugged. The battery ADC reads ≈4.4 V with USB in (charger output), ≈4.1 V right after unplugging.

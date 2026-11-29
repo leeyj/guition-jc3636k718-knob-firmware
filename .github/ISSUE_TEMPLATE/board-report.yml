@@ -29,7 +29,7 @@ body:
     id: chip
     attributes:
       label: "`esptool --port COMx chip-id` output (chip-id 출력)"
-      description: Also say whether esptool connected as delivered or only after BOOT + power on. 받은 그대로 붙었는지, BOOT 누르고 켜야 했는지도 적어 주세요.
+      description: Run it in download mode (hold the button in the hole next to USB-C while switching power on). 다운로드 모드(USB-C 옆 구멍 버튼을 누른 채 전원 켜기)에서 실행한 결과를 붙여 주세요.
       render: text
 
   - type: dropdown
