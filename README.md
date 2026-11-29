@@ -8,8 +8,9 @@ media keys, a timer, a fidget toy, and a radial shortcut menu on your PC — wit
 
 <img src="docs/cat_face.png" width="240" alt="idle cat face">
 
-**Just want to use it?** Download the prebuilt `.bin` files from [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest) — the release page has the
-step-by-step install, backup and restore. No Arduino IDE needed. The sections below are for building it yourself.
+**Just want to use it?** Follow **[INSTALL.md](INSTALL.md)** — a step-by-step guide (copy, paste, check) with the
+prebuilt files from [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest): backup, install,
+update and restore. No Arduino IDE needed. The Build / Flash sections below are for building it yourself.
 
 > **Not for the Waveshare ESP32-S3-Knob-Touch-LCD-1.8.** The two knobs look alike, but they are different boards:
 > other pins, and the Waveshare one has a second chip (ESP32-U4WDH). Its demo and schematic give a black screen
@@ -43,8 +44,8 @@ Hardware notes that cost me time:
 - **The knob is not a quadrature encoder.** It is two direction switches: each detent gives one LOW pulse on *one*
   pin only (slow detent 45–255 ms; a light brush gives 12–33 ms pulses — ignore those on the first detent).
   31 detents per turn, no push button.
-- **GPIO 0 (LED ring) is a boot strapping pin** and is also wired to a BOOT button on the bottom board — on my unit
-  that button is hidden inside the base plastic. The firmware holds GPIO 0 high in deep sleep.
+- **GPIO 0 (LED ring) is a boot strapping pin** and is also wired to a BOOT button on the bottom board — it sits inside
+  the small hole next to the USB-C port (press it with a pin while switching power on = download mode; it is often called "reset"). The firmware holds GPIO 0 high in deep sleep.
 - **No reset button:** the power slide switch on the base is the reset.
 - **Haptics feel much better in LRA mode, library 6** (effect 7 "Soft Bump" for detents).
 - **The board does not sense VBUS:** pulling the USB cable only produces a bus SUSPEND, the stack still says "mounted".
@@ -115,7 +116,7 @@ Tested: Windows 11. Other hosts: please report in an issue.
 
 ### Radial + PC agent (Windows)
 
-[`pc_agent/`](pc_agent/) draws a round shortcut menu on the PC. In **Radial** mode the knob sends only
+[`pc_agent/`](pc_agent/) draws a round shortcut menu on the PC (optional; for now it needs Python to run or build — no prebuilt exe yet). In **Radial** mode the knob sends only
 turn / tap / swipe events (a vendor HID report); the agent decides which keys to send from its own `config.json`.
 The knob name turns grey (`Radial (no agent)`) while the agent is not running. See [pc_agent/README.md](pc_agent/README.md).
 
@@ -193,10 +194,12 @@ arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default,Upl
 
 ## Flash
 
+Using the prebuilt release files? Follow [INSTALL.md](INSTALL.md) instead — this section is for your own build.
+
 The IDE's *Upload* button / `arduino-cli upload` does **not** work with this USB setup. Use esptool (or the script).
 
 **1. Download mode.** The stock firmware shows up only as a HID device (no COM port), so the first time you need
-the button: switch the knob **off**, push a pin into the **hole on the base** and hold the button inside, switch the
+the button: switch the knob **off**, push a pin into the **small hole next to the USB-C port** ([photo](INSTALL.md#3-start-the-knob-in-download-mode)) and hold the button inside, switch the
 power **on**, let go. A COM port appears (USB JTAG/serial, `303A:1001`). Check with:
 
 ```

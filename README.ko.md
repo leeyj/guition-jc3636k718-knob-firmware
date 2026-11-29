@@ -8,8 +8,9 @@ PC 화면의 원형 단축키 메뉴가 있고, 가만히 두면 고양이가 �
 
 <img src="docs/cat_face.png" width="240" alt="대기 화면 고양이">
 
-**쓰기만 하려면** [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest) 에서 미리 빌드한 `.bin` 을 받으세요. 설치·백업·되돌리기 순서가 릴리즈 페이지에
-있고 Arduino IDE 는 필요 없습니다. 아래 빌드 절은 직접 빌드할 때만 보면 됩니다.
+**쓰기만 하려면** **[INSTALL.ko.md](INSTALL.ko.md)** 를 따라 하세요. [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest) 의
+미리 빌드한 파일로 백업·설치·업데이트·되돌리기를 복사·붙여넣기만으로 합니다. Arduino IDE 는 필요 없습니다.
+아래 빌드·굽기 절은 직접 빌드할 때만 보면 됩니다.
 
 > **Waveshare ESP32-S3-Knob-Touch-LCD-1.8 용이 아닙니다.** 두 노브는 겉모습이 비슷하지만 다른 보드입니다.
 > 핀이 다르고, Waveshare 쪽에는 두 번째 칩(ESP32-U4WDH)이 있습니다. Waveshare 예제·회로도대로 구우면 JC3636K718 에서는
@@ -40,8 +41,8 @@ PC 화면의 원형 단축키 메뉴가 있고, 가만히 두면 고양이가 �
   그리는 영역은 짝수에서 시작해 홀수에서 끝나야 합니다 (rounder 콜백).
 - **노브는 사분 위상 인코더가 아닙니다.** 방향별 스위치 두 개라서, 한 칸마다 *한쪽* 핀에만 Low 펄스가 한 번 옵니다
   (천천히 한 칸 45~255ms, 살짝 스치면 12~33ms — 첫 칸에서는 이런 짧은 펄스를 버립니다). 한 바퀴 31칸, 누르기 버튼 없음.
-- **GPIO 0 (LED 링)은 부트 스트래핑 핀**이고, 하판의 BOOT 버튼과도 이어져 있습니다 — 제 보드는 그 버튼이 받침 플라스틱 안에
-  숨어 있습니다. 깊은 잠 동안 펌웨어가 GPIO 0 을 High 로 잡아 둡니다.
+- **GPIO 0 (LED 링)은 부트 스트래핑 핀**이고, 하판의 BOOT 버튼과도 이어져 있습니다 — USB-C 포트
+  옆 작은 구멍 안에 있습니다 (핀으로 누른 채 전원을 켜면 다운로드 모드, 흔히 "리셋"이라 부름). 깊은 잠 동안 펌웨어가 GPIO 0 을 High 로 잡아 둡니다.
 - **리셋 버튼 없음:** 받침의 전원 슬라이드 스위치가 리셋입니다.
 - **진동은 LRA 모드·라이브러리 6 이 훨씬 낫습니다** (한 칸 = 효과 7 "Soft Bump").
 - **보드가 VBUS 를 감지하지 않습니다:** USB 선을 뽑아도 버스 SUSPEND 만 오고 스택은 계속 "mounted" 라고 합니다.
@@ -110,7 +111,7 @@ USB 가 안 꽂혀 있으면 PC volume·Scroll·Media 는 고른 칸의 기기�
 
 ### Radial + PC agent (Windows)
 
-[`pc_agent/`](pc_agent/README.ko.md) 가 PC 화면에 원형 단축키 메뉴를 그립니다. **Radial** 모드에서 다이얼은
+[`pc_agent/`](pc_agent/README.ko.md) 가 PC 화면에 원형 단축키 메뉴를 그립니다 (선택 기능; 지금은 실행·빌드에 Python 이 필요하고 미리 빌드한 exe 는 없습니다). **Radial** 모드에서 다이얼은
 돌림·탭·쓸기 사건(벤더 HID 보고서)만 보내고, 무슨 키를 보낼지는 agent 의 `config.json` 이 정합니다.
 agent 가 꺼져 있으면 이름줄이 회색 (`Radial (no agent)`) 입니다.
 
@@ -186,10 +187,12 @@ arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default,Upl
 
 ## 굽기
 
+릴리즈의 미리 빌드한 파일을 쓴다면 이 절 대신 [INSTALL.ko.md](INSTALL.ko.md) 를 따라 하세요. 이 절은 직접 빌드한 경우입니다.
+
 IDE 의 *업로드* 버튼·`arduino-cli upload` 는 이 USB 설정에서 **안 됩니다**. esptool (또는 스크립트) 을 쓰세요.
 
 **1. 다운로드 모드.** 기본 펌웨어는 HID 로만 보이고 COM 포트가 없어서 처음에는 버튼이 필요합니다: 전원 스위치를
-**끄고**, 하판 **구멍 안 버튼**을 핀으로 누른 채 전원을 **켜고**, 손을 뗍니다. COM 포트(USB JTAG/serial, `303A:1001`)가 생깁니다. 확인:
+**끄고**, **USB-C 포트 옆 작은 구멍 안 버튼**([사진](INSTALL.ko.md#3-다이얼을-다운로드-모드로-켜기))을 핀으로 누른 채 전원을 **켜고**, 손을 뗍니다. COM 포트(USB JTAG/serial, `303A:1001`)가 생깁니다. 확인:
 
 ```
 esptool --port COMx chip-id
