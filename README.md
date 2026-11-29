@@ -118,6 +118,11 @@ The knob name turns grey (`Radial (no agent)`) while the agent is not running. S
 
 <img src="docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint: one knob turn picks an align command for the selected shapes">
 
+Keys for each slot are set in the agent's settings window (sets, icon, name, keys, live preview).
+The window is Korean only for now; English will be added in the next version.
+
+<img src="docs/screens/agent-settings.png" width="760" alt="settings window: sets, slots with icon, name and keys, live preview">
+
 ### Safety choices
 
 Wi-Fi off by default, no OTA, no listening ports, **no HID keyboard** on USB or Bluetooth (the mouse only sends

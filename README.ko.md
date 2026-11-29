@@ -113,6 +113,11 @@ agent 가 꺼져 있으면 이름줄이 회색 (`Radial (no agent)`) 입니다.
 
 <img src="docs/screens/agent-in-use.png" width="640" alt="PowerPoint 위에 뜬 원형 메뉴: 다이얼을 돌려 고른 도형 정렬 명령을 고름">
 
+칸마다 보낼 키는 agent 설정 화면에서 정합니다 (세트, 아이콘·이름·키, 미리 보기).
+설정 화면은 지금 한국어만 있고, 영어는 다음 버전에 추가합니다.
+
+<img src="docs/screens/agent-settings.png" width="760" alt="설정 화면: 세트, 칸마다 아이콘·이름·키, 미리 보기">
+
 ### 안전 선택
 
 Wi-Fi 기본 꺼짐, OTA 없음, 듣는 포트 없음, USB·블루투스 모두 **HID 키보드 없음** (마우스는 휠 값만 보냄).

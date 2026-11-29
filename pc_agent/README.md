@@ -15,7 +15,7 @@ knob (Radial mode)  --USB vendor HID: turn / tap / swipe events-->  pc_agent  --
 
 - The knob sends **events only**, never keys. Which keys are sent is decided by your `config.json` on the PC.
 - Radial works over **USB only** (not Bluetooth). The knob name turns grey, `Radial (no agent)`, while the agent is not running.
-- The screen text of the agent and the settings window is currently **Korean only**. English UI on request.
+- The screen text of the agent and the settings window is currently **Korean only**. English UI will be added in the next version.
 
 ## Requirements
 
