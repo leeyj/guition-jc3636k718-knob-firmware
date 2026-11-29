@@ -4,7 +4,7 @@
 
 Turn the knob in **Radial** mode and a round menu of shortcuts opens on your PC screen.
 Turn to choose, tap the knob screen to run, swipe sideways on the knob to switch sets
-(e.g. "PowerPoint align" / "Excel"). It also works without the knob: a hotkey (`Alt+``) opens the
+(e.g. "PowerPoint align" / "Excel"). It also works without the knob: a hotkey (``Alt+` ``) opens the
 same menu, the mouse wheel chooses, the hotkey again runs it.
 
 ```
@@ -46,7 +46,7 @@ python hid_log.py         # print knob events only (sends no keys). --list = lis
 | knob turn | open | move selection (clockwise = next) |
 | knob tap | nothing | run the selected slot |
 | knob swipe | open with the next / previous set | switch set |
-| `Alt+`` | open | run the selected slot (sent when you release the key) |
+| ``Alt+` `` | open | run the selected slot (sent when you release the key) |
 | mouse wheel | — | move selection |
 | `Esc` / `idle_close_s` without input | — | close |
 
