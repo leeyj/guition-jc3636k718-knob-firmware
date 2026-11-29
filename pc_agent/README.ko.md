@@ -2,6 +2,8 @@
 
 **버전 0.1.0** · [English](README.md)
 
+<img src="../docs/screens/agent-menu.png" width="240" alt="원형 메뉴">
+
 다이얼을 **Radial** 모드로 두고 돌리면 PC 화면에 단축키 원형 메뉴가 뜹니다.
 돌려서 고르고, 다이얼 화면을 탭하면 실행, 다이얼 위를 가로로 쓸면 세트가 바뀝니다
 (예: "PowerPoint 정렬" / "Excel"). 다이얼 없이도 됩니다. 단축키(``Alt+` ``)로 같은 메뉴를 열고,

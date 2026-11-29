@@ -59,6 +59,21 @@ PC 화면의 원형 단축키 메뉴가 있고, 가만히 두면 고양이가 �
 
 ## 기능
 
+<p>
+<img src="docs/screens/mode-list.png" width="170" alt="모드 목록">
+<img src="docs/screens/pc-volume.png" width="170" alt="PC volume">
+<img src="docs/screens/scroll.png" width="170" alt="Scroll">
+<img src="docs/screens/media.png" width="170" alt="Media">
+</p>
+<p>
+<img src="docs/screens/timer.png" width="170" alt="Timer">
+<img src="docs/screens/toy.png" width="170" alt="Toy">
+<img src="docs/screens/bt.png" width="170" alt="블루투스 칸">
+<img src="docs/screens/agent-menu.png" width="170" alt="PC agent 원형 메뉴">
+</p>
+
+<sub>시리얼 명령 `s` (`tools/screenshot.py`) 로 기기에서 뜬 화면입니다. 마지막 그림은 PC 에 뜨는 PC agent 메뉴입니다.</sub>
+
 | 모드 | 돌리기 | 탭 | 그 밖 |
 |---|---|---|---|
 | **PC volume** | 음량 올림·내림 (한 칸 = 키 한 번) | 재생/멈춤 | 스피커 아이콘 = 음소거 |
@@ -126,8 +141,9 @@ Home Assistant [웹훅 트리거](https://www.home-assistant.io/docs/automation/
 | `m` | 메모리·블루투스 상태 |
 | `u` | USB 가 빠진 척 (로그를 보면서 블루투스 경로 시험) |
 | `b` / `h` | BLE 바로 켜기 / BLE 보고서 손잡이 보기 |
+| `s` | 화면 캡처: `python tools/screenshot.py --port COMx -o shot.png` 가 지금 화면을 PNG 로 저장 (`pip install pyserial pillow` 필요) |
 
-버그를 알려 주실 때 `l` 출력을 붙여 주세요.
+버그를 알려 주실 때 `l` 출력을 붙여 주세요 (화면이 이상하면 캡처도).
 
 ## 준비물
 
@@ -140,7 +156,7 @@ Home Assistant [웹훅 트리거](https://www.home-assistant.io/docs/automation/
 | 5 | 이 저장소의 **`lvgl_config/lv_conf.h`** | `lvgl` 라이브러리 폴더 **옆에** 복사: `문서/Arduino/libraries/lv_conf.h`. 1.2.0 부터 LVGL 풀을 PSRAM 에 둡니다 — 1.1.0 것을 쓰고 있었다면 다시 복사 |
 | 6 | **esptool** | ESP32 패키지에 이미 들어 있습니다: `%LOCALAPPDATA%\Arduino15\packages\esp32\tools\esptool_py\<버전>\esptool.exe` (Windows). 또는 `pip install esptool`. 옛 버전은 이름이 `esptool.py` 이고 명령에 `_` 를 씁니다 (`read_flash`, `write_flash`) |
 | 7 | Windows PowerShell | `tools/flash.ps1` 쓸 때만. macOS/Linux 는 아래 esptool 명령으로 |
-| 8 | *(선택)* Python 3 + Pillow + Chrome | 고양이를 다시 그릴 때만 (`tools/face/make_face.py`) |
+| 8 | *(선택)* Python 3 + Pillow (+ Chrome / pyserial) | 고양이를 다시 그릴 때 (`tools/face/make_face.py`, Chrome) 또는 화면 캡처 (`tools/screenshot.py`, pyserial) |
 | 9 | *(선택)* Windows + Python 3.12 | [PC agent](pc_agent/README.ko.md) (Radial 모드) 쓸 때만 |
 
 ## 빌드
@@ -212,6 +228,7 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 
 ## 바뀐 것
 
+- **1.2.1** — 시리얼 명령 `s` + `tools/screenshot.py` (USB 로 화면 캡처), README 에 화면 그림.
 - **1.2.0** — 저장소 이름 바꿈 (Waveshare 노브가 아니라 Guition JC3636K718). 블루투스 LE HID (칸 3개),
   Toy·BT·Radial 모드, PC agent 0.1.0 (`pc_agent/`), Scroll → Media 페이지 (쓸기), accel / fine 버튼,
   닿는 순간 진동, 돌린 직후 탭 무시, 모드 목록은 어디를 탭해도 강조된 항목 확정, 배터리 전압, RAM 로그 (`l`).

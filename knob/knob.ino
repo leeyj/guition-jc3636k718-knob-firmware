@@ -41,7 +41,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.2.1"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -60,6 +60,7 @@
 #include "esp_sleep.h"
 #include "esp_core_dump.h"
 #include "esp_system.h"
+#include "esp_rom_crc.h"
 #include "esp_rtc_time.h"
 #include "driver/rtc_io.h"
 #include "driver/gpio.h"
@@ -283,7 +284,51 @@ static bool on_trans_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_d
   return false;
 }
 
+// ---------- Screenshot: serial 's' -> the whole screen as base64 RGB565 (tools/screenshot.py makes a PNG) ----------
+// A full redraw is forced and every flushed area is copied (before the byte swap) into a PSRAM frame, so layers on
+// top (mode list, cat, Bluetooth overlay) are included. Output only: the frame goes to the serial port, nothing else.
+static uint16_t *shot_buf = NULL;              // LCD_W x LCD_H RGB565 (little-endian), PSRAM, allocated on first use
+static bool shot_on = false;
+
+static void shot_copy(const lv_area_t *a, const uint8_t *px) {
+  int w = lv_area_get_width(a);
+  if (a->x1 < 0 || a->x2 >= LCD_W) return;
+  const uint16_t *src = (const uint16_t *)px;
+  for (int y = a->y1; y <= a->y2; y++, src += w)
+    if (y >= 0 && y < LCD_H) memcpy(shot_buf + y * LCD_W + a->x1, src, w * 2);
+}
+
+static void shot_take() {
+  const size_t bytes = LCD_W * LCD_H * 2;
+  if (!shot_buf) shot_buf = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+  if (!shot_buf || !disp) { Serial.println("[shot] no memory"); return; }
+  memset(shot_buf, 0, bytes);
+  shot_on = true;
+  lv_obj_invalidate(lv_screen_active());       // the whole display area -> all layers are redrawn
+  lv_refr_now(disp);                           // same task as lv_timer_handler (loop)
+  shot_on = false;
+  const uint8_t *p = (const uint8_t *)shot_buf;
+  Serial.printf("[shot] begin %d %d rgb565le base64 crc32 %08lx\n", LCD_W, LCD_H,
+                (unsigned long)esp_rom_crc32_le(0, p, bytes));
+  static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  char line[80];
+  for (size_t off = 0; off < bytes; off += 57) {          // 57 bytes -> one 76-character line
+    size_t n = bytes - off < 57 ? bytes - off : 57, k = 0;
+    for (size_t i = 0; i < n; i += 3) {
+      uint32_t v = (uint32_t)p[off + i] << 16 | (i + 1 < n ? p[off + i + 1] << 8 : 0) | (i + 2 < n ? p[off + i + 2] : 0);
+      line[k++] = b64[v >> 18 & 63];
+      line[k++] = b64[v >> 12 & 63];
+      line[k++] = i + 1 < n ? b64[v >> 6 & 63] : '=';
+      line[k++] = i + 2 < n ? b64[v & 63] : '=';
+    }
+    line[k++] = '\n';
+    Serial.write((const uint8_t *)line, k);
+  }
+  Serial.println("[shot] end");
+}
+
 static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
+  if (shot_on) shot_copy(a, px);
   lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));          // panel wants big-endian RGB565
   esp_lcd_panel_draw_bitmap(panel, a->x1, a->y1, a->x2 + 1, a->y2 + 1, px);
 }
@@ -1960,11 +2005,13 @@ static void power_loop() {
 #endif
 
   // Serial commands (README "Serial commands"): z = sleep now, l / L = RAM log (last 32 KB / all),
-  // u = pretend USB is off (try the BLE path), b = start BLE now, m = memory, h = BLE report handles
+  // u = pretend USB is off (try the BLE path), b = start BLE now, m = memory, h = BLE report handles,
+  // s = screenshot (tools/screenshot.py)
   bool force = false;
   while (Serial.available()) {
     int c = Serial.read();
     if (c == 'z') force = true;
+    else if (c == 's') shot_take();
     else if (c == 'b') { if (!bt_up) bt_inited = false; bt_init(); }   // retry if it failed
     else if (c == 'l') DLog.dump(false);
     else if (c == 'L') DLog.dump(true);

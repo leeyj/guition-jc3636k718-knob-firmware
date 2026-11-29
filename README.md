@@ -63,6 +63,21 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 
 ## Features
 
+<p>
+<img src="docs/screens/mode-list.png" width="170" alt="mode list">
+<img src="docs/screens/pc-volume.png" width="170" alt="PC volume">
+<img src="docs/screens/scroll.png" width="170" alt="Scroll">
+<img src="docs/screens/media.png" width="170" alt="Media">
+</p>
+<p>
+<img src="docs/screens/timer.png" width="170" alt="Timer">
+<img src="docs/screens/toy.png" width="170" alt="Toy">
+<img src="docs/screens/bt.png" width="170" alt="Bluetooth slots">
+<img src="docs/screens/agent-menu.png" width="170" alt="PC agent radial menu">
+</p>
+
+<sub>Screenshots taken from the device with the serial command `s` (`tools/screenshot.py`). The last one is the PC agent's menu on the PC.</sub>
+
 | Mode | Turn | Tap | Other |
 |---|---|---|---|
 | **PC volume** | volume up/down (1 key per detent) | play/pause | speaker icon = mute |
@@ -133,8 +148,9 @@ Open the serial port (115200) and send one character:
 | `m` | memory and Bluetooth state |
 | `u` | pretend USB is unplugged (try the Bluetooth path while still seeing the log) |
 | `b` / `h` | start BLE now / show BLE report handles |
+| `s` | screenshot: `python tools/screenshot.py --port COMx -o shot.png` saves the current screen as a PNG (needs `pip install pyserial pillow`) |
 
-Please attach `l` output to bug reports.
+Please attach `l` output (and a screenshot if the screen looks wrong) to bug reports.
 
 ## What you need
 
@@ -147,7 +163,7 @@ Please attach `l` output to bug reports.
 | 5 | **`lvgl_config/lv_conf.h`** from this repo | Copy it **next to** the `lvgl` library folder: `Documents/Arduino/libraries/lv_conf.h`. Since 1.2.0 it puts the LVGL pool in PSRAM — copy it again if you had the 1.1.0 one |
 | 6 | **esptool** | Already included with the ESP32 package: `%LOCALAPPDATA%\Arduino15\packages\esp32\tools\esptool_py\<version>\esptool.exe` (Windows). Or `pip install esptool`. Older versions are called `esptool.py` and spell commands with `_` (`read_flash`, `write_flash`) |
 | 7 | Windows PowerShell | Only for `tools/flash.ps1`. On macOS/Linux use the esptool commands below |
-| 8 | *(optional)* Python 3 + Pillow + Chrome | Only to redraw the cat (`tools/face/make_face.py`) |
+| 8 | *(optional)* Python 3 + Pillow (+ Chrome / pyserial) | Only to redraw the cat (`tools/face/make_face.py`, Chrome) or take screenshots (`tools/screenshot.py`, pyserial) |
 | 9 | *(optional)* Windows + Python 3.12 | Only for the [PC agent](pc_agent/) (Radial mode) |
 
 ## Build
@@ -220,6 +236,7 @@ Make it your own cat.
 
 ## Changes
 
+- **1.2.1** — serial command `s` + `tools/screenshot.py` (screenshots over USB), screenshots in this README.
 - **1.2.0** — repo renamed (it is a Guition JC3636K718, not the Waveshare knob). Bluetooth LE HID (3 slots),
   Toy, BT and Radial modes, PC agent 0.1.0 (`pc_agent/`), Scroll → Media page (swipe), accel / fine button,
   haptic tick on touch, taps right after turning ignored, mode list confirms the highlighted item on any tap,

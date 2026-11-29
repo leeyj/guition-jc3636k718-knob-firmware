@@ -2,6 +2,8 @@
 
 **Version 0.1.0** · [한국어](README.ko.md)
 
+<img src="../docs/screens/agent-menu.png" width="240" alt="radial menu">
+
 Turn the knob in **Radial** mode and a round menu of shortcuts opens on your PC screen.
 Turn to choose, tap the knob screen to run, swipe sideways on the knob to switch sets
 (e.g. "PowerPoint align" / "Excel"). It also works without the knob: a hotkey (``Alt+` ``) opens the

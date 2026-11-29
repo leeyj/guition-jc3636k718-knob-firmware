@@ -117,7 +117,10 @@ if __name__ == "__main__":
     import json
     import sys
     here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, "config.json"), encoding="utf-8") as f:
+    path = os.path.join(here, "config.json")
+    if not os.path.exists(path):                       # never started yet: use the sample
+        path = os.path.join(here, "config.json.sample")
+    with open(path, encoding="utf-8") as f:
         cfg = json.load(f)
     st = cfg["sets"][0]
     sel = int(sys.argv[1]) if len(sys.argv) > 1 else 0
