@@ -8,6 +8,9 @@ PC 화면의 원형 단축키 메뉴가 있고, 가만히 두면 고양이가 �
 
 <img src="docs/cat_face.png" width="240" alt="대기 화면 고양이">
 
+**쓰기만 하려면** [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest) 에서 미리 빌드한 `.bin` 을 받으세요. 설치·백업·되돌리기 순서가 릴리즈 페이지에
+있고 Arduino IDE 는 필요 없습니다. 아래 빌드 절은 직접 빌드할 때만 보면 됩니다.
+
 > **Waveshare ESP32-S3-Knob-Touch-LCD-1.8 용이 아닙니다.** 두 노브는 겉모습이 비슷하지만 다른 보드입니다.
 > 핀이 다르고, Waveshare 쪽에는 두 번째 칩(ESP32-U4WDH)이 있습니다. Waveshare 예제·회로도대로 구우면 JC3636K718 에서는
 > 화면이 까맣습니다. 이 저장소는 1.1.0 까지 `waveshare-knob-s3-firmware` 였습니다 — 제 보드를 Waveshare 판으로 잘못 알았습니다.
@@ -185,15 +188,14 @@ arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=default,Upl
 
 IDE 의 *업로드* 버튼·`arduino-cli upload` 는 이 USB 설정에서 **안 됩니다**. esptool (또는 스크립트) 을 쓰세요.
 
-**1. 칩에 붙기.** 제 보드는 받은 그대로 USB 시리얼 포트(`303A:1001`)로 보였고 esptool 이 바로 붙었습니다 — 전체 백업도
-그렇게 받았습니다. 확인:
+**1. 다운로드 모드.** 기본 펌웨어는 HID 로만 보이고 COM 포트가 없어서 처음에는 버튼이 필요합니다: 전원 스위치를
+**끄고**, 하판 **구멍 안 버튼**을 핀으로 누른 채 전원을 **켜고**, 손을 뗍니다. COM 포트(USB JTAG/serial, `303A:1001`)가 생깁니다. 확인:
 
 ```
 esptool --port COMx chip-id
 ```
 
-`ESP32-S3` 가 나와야 합니다. esptool 이 못 붙으면: BOOT 버튼을 누른 채 전원을 켜서 (다운로드 모드) 다시 해 보세요.
-제 보드는 BOOT 가 받침 안에 숨어 있어 이렇게 해 본 적은 없습니다.
+`ESP32-S3` 가 나와야 합니다.
 배터리가 있어서 USB 를 뽑아도 다운로드 모드에 **그대로** 남습니다 — 나오려면 전원을 껐다 켜세요.
 
 **2. 기본 펌웨어 백업 — 꼭 하세요.** 판매자 자료 묶음에 펌웨어 파일이 있을 수 있지만, 보드에 들어 있던 것과 같은지는
@@ -201,7 +203,11 @@ esptool --port COMx chip-id
 
 ```
 esptool --port COMx read-flash 0 0x1000000 stock_16MB.bin
+esptool --port COMx verify-flash 0 stock_16MB.bin
 ```
+
+읽다가 `Packet content transfer stopped` / `The chip stopped responding` 으로 멈추면 `--port COMx` 뒤에 `--no-stub` 을
+넣으세요 (느림, 약 20분).
 
 **3. 기본 펌웨어 위에 처음 굽기** — 기본 펌웨어의 파티션 표가 달라서 파일 세 개를 다 씁니다:
 
@@ -211,8 +217,8 @@ esptool --port COMx write-flash 0x0 knob/build/knob.ino.bootloader.bin 0x8000 kn
 
 그다음 전원을 껐다 켜세요. (Windows 에서는 `tools\flash.ps1 -RomPort COMx -First` 가 같은 일을 합니다.)
 
-> ⚠️ **기본 펌웨어 상태**에서 3단계는 제가 아직 해 보지 못했습니다 — 제 보드는 이미 이 구성이었습니다.
-> 파일·주소는 Arduino ESP32 표준 그대로입니다. 되든 안 되든 이슈로 알려 주세요.
+1.2.1 에서 시험함: 기본 이미지를 플래시 전체에 다시 쓴 뒤 이 단계 → 정상 부팅. 릴리즈의 `knob-<버전>-full.bin` 은
+이 세 파일을 `0x0` 용 이미지 하나로 합친 것입니다.
 
 **4. 그다음부터 — 버튼 없이.** 스크립트가 돌고 있는 펌웨어에 1200 baud "터치" 를 보내면 다운로드 모드로 재부팅되고,
 앱만 씁니다:
