@@ -1,0 +1,103 @@
+<!doctype html>
+<!--
+  Social preview / README banner, 1280x640.
+  agent-en.png = the real PC agent renderer with the English sample config (set 0, slot 1):
+    python -c "import sys,json;sys.path.insert(0,'pc_agent');import draw;c=json.load(open('pc_agent/config.json.sample',encoding='utf-8'));s=c['sets'][0];draw.render(s['name'],s['slots'],1,400).save('docs/banner/agent-en.png')"
+  Render (from docs/banner):
+    chrome --headless=new --hide-scrollbars --force-device-scale-factor=1 --window-size=1280,640 --virtual-time-budget=4000 --screenshot=banner.png banner.html
+-->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1280px;height:640px;overflow:hidden;background:#07090f}
+body{font-family:"Plus Jakarta Sans","Segoe UI",sans-serif;color:#e8ecf4;position:relative}
+.bg{position:absolute;inset:0;
+ background:
+  radial-gradient(620px 460px at 930px 330px, rgba(56,189,248,.16), transparent 70%),
+  radial-gradient(500px 380px at 1080px 560px, rgba(167,139,250,.14), transparent 70%),
+  radial-gradient(700px 500px at 120px 0px, rgba(45,212,191,.08), transparent 70%),
+  linear-gradient(180deg,#0a0e18,#06080d);}
+.grid{position:absolute;inset:0;opacity:.35;
+ background-image:radial-gradient(rgba(255,255,255,.09) 1px, transparent 1px);background-size:26px 26px;
+ -webkit-mask-image:radial-gradient(700px 500px at 900px 320px,#000 30%,transparent 75%)}
+.left{position:absolute;left:72px;top:0;bottom:0;width:600px;display:flex;flex-direction:column;justify-content:center}
+.kicker{font-family:"JetBrains Mono",monospace;font-size:15px;letter-spacing:.22em;color:#5eead4;margin-bottom:22px}
+h1{font-size:58px;line-height:1.06;font-weight:800;letter-spacing:-.02em}
+h1 .acc{background:linear-gradient(90deg,#5eead4,#38bdf8 55%,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{margin-top:22px;font-size:19.5px;line-height:1.5;color:#9aa6bb;font-weight:500;max-width:560px}
+.sub b{color:#dbe3ef;font-weight:600}
+.chips{margin-top:30px;display:flex;flex-wrap:wrap;gap:10px;max-width:580px}
+.chip{display:flex;align-items:center;gap:8px;padding:9px 15px;border-radius:999px;font-size:15px;font-weight:600;color:#cfd8e6;
+ background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09)}
+.chip i{width:7px;height:7px;border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c)}
+.foot{position:absolute;left:72px;bottom:38px;font-family:"JetBrains Mono",monospace;font-size:14px;color:#5b667a}
+.foot span{color:#8b96aa}
+
+/* device */
+.dev{position:absolute;left:872px;top:286px;transform:translate(-50%,-50%)}
+.glow{position:absolute;left:50%;top:50%;width:470px;height:470px;transform:translate(-50%,-22%);border-radius:50%;
+ background:radial-gradient(closest-side, rgba(56,189,248,.35), rgba(94,234,212,.12) 55%, transparent 75%);filter:blur(18px)}
+.body{position:relative;width:340px;height:340px;border-radius:50%;
+ background:conic-gradient(from 200deg,#3a3f48,#6b717c,#2d3139,#565c67,#30343c,#6b717c,#3a3f48);
+ box-shadow:0 30px 60px rgba(0,0,0,.6), inset 0 2px 2px rgba(255,255,255,.25), inset 0 -6px 14px rgba(0,0,0,.5)}
+.body:before{content:"";position:absolute;inset:0;border-radius:50%;
+ background:repeating-conic-gradient(rgba(255,255,255,.05) 0 1.2deg, transparent 1.2deg 3deg)}
+.ring{position:absolute;inset:-7px;border-radius:50%;
+ background:conic-gradient(from 0deg, transparent 0 24%, #5eead4 36%, #38bdf8 50%, #a78bfa 64%, transparent 76% 100%);
+ -webkit-mask:radial-gradient(closest-side, transparent 95%, #000 96%, #000 99%, transparent 100%);filter:drop-shadow(0 0 10px #38bdf8)}
+.bezel{position:absolute;inset:30px;border-radius:50%;background:#050506;box-shadow:inset 0 0 0 3px #15171b, inset 0 0 18px rgba(0,0,0,.9)}
+.screen{position:absolute;inset:40px;border-radius:50%;overflow:hidden}
+.screen img{width:100%;height:100%;display:block}
+.screen:after{content:"";position:absolute;inset:0;border-radius:50%;
+ background:linear-gradient(140deg,rgba(255,255,255,.13),transparent 38%)}
+
+/* satellites */
+.sat{position:absolute;width:var(--s);height:var(--s);border-radius:50%;overflow:hidden;
+ box-shadow:0 0 0 2px rgba(255,255,255,.08),0 14px 30px rgba(0,0,0,.55);background:#000}
+.sat img{width:100%;height:100%;display:block}
+.lbl{position:absolute;font-family:"JetBrains Mono",monospace;font-size:12px;color:#6b7588;letter-spacing:.08em}
+.chip.hl{color:#eaf6ff;background:linear-gradient(90deg,rgba(56,189,248,.18),rgba(167,139,250,.16));border-color:rgba(56,189,248,.55);box-shadow:0 0 18px rgba(56,189,248,.18)}
+.agent{position:absolute;left:1052px;top:372px;width:200px;height:200px;border-radius:50%;
+ box-shadow:0 0 0 1.5px rgba(56,189,248,.45),0 0 34px rgba(56,189,248,.28),0 18px 40px rgba(0,0,0,.6)}
+.agent img{width:100%;height:100%;display:block;border-radius:50%}
+.tag{position:absolute;font-family:"JetBrains Mono",monospace;font-size:12.5px;letter-spacing:.16em;color:#7dd3fc;white-space:nowrap}
+.link{position:absolute;left:0;top:0;width:1280px;height:640px;pointer-events:none}
+</style></head><body>
+<div class="bg"></div><div class="grid"></div>
+
+<div class="left">
+  <div class="kicker">OPEN-SOURCE FIRMWARE · ESP32-S3</div>
+  <h1><span class="acc">Guition JC3636K718</span><br>as a desk knob</h1>
+  <div class="sub">A 1.8" round knob with touch, haptics and a light ring. <b>USB &amp; Bluetooth</b> — volume, scrolling, media keys, a timer and a <b>radial shortcut menu</b> on your PC. And a cat, when it's idle.</div>
+  <div class="chips">
+    <div class="chip" style="--c:#5eead4"><i></i>6 modes</div>
+    <div class="chip" style="--c:#5eead4"><i></i>USB + Bluetooth</div>
+    <div class="chip hl" style="--c:#38bdf8"><i></i>Knob + PC agent</div>
+    <div class="chip" style="--c:#f472b6"><i></i>LRA haptics</div>
+    <div class="chip" style="--c:#facc15"><i></i>Prebuilt · no IDE</div>
+  </div>
+</div>
+<div class="foot">github.com/<span>leeyj/guition-jc3636k718-knob-firmware</span> · MIT</div>
+
+<div class="sat" style="--s:112px;left:1088px;top:44px"><img src="../screens/timer.png"></div>
+<div class="sat" style="--s:84px;left:1180px;top:196px"><img src="../screens/media.png"></div>
+<div class="sat" style="--s:100px;left:870px;top:500px"><img src="../screens/scroll.png"></div>
+<div class="sat" style="--s:88px;left:700px;top:476px"><img src="../screens/bt.png"></div>
+
+<svg class="link" viewBox="0 0 1280 640">
+  <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset="1" stop-color="#38bdf8"/></linearGradient></defs>
+  <path d="M1020 378 Q1062 380 1078 414" fill="none" stroke="url(#lg)" stroke-width="2.2" stroke-dasharray="3 7" stroke-linecap="round"/>
+  <circle cx="1020" cy="378" r="4" fill="#5eead4"/><circle cx="1078" cy="414" r="4" fill="#38bdf8"/>
+</svg>
+<div class="agent"><img src="agent-en.png"></div>
+<div class="tag" style="left:1152px;top:588px;transform:translateX(-50%)">PC AGENT · ON YOUR PC</div>
+<div class="dev">
+  <div class="glow"></div>
+  <div class="body">
+    <div class="ring"></div>
+    <div class="bezel"></div>
+    <div class="screen"><img src="../cat_face.png"></div>
+  </div>
+</div>
+</body></html>
