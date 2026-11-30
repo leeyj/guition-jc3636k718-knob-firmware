@@ -154,6 +154,16 @@ Works with a Home Assistant [webhook trigger](https://www.home-assistant.io/docs
 Still outgoing-only: nothing listens on the device, and replies never turn into USB input.
 On battery, Wi-Fi gives up after 20 s without a connection and retries when the PC is back.
 
+What was tested, and what is up to you:
+
+- **Tested:** a plain `http://` URL on the home network (my own server, by IP; not yet with Home Assistant itself). Use the IP address —
+  the knob has no mDNS, so names like `homeassistant.local` may not resolve.
+- **Cloud / `https://` URLs** (e.g. a hub that only has a cloud API): the firmware sets no CA certificate, so
+  certificate checking is not set up. If you call an `https://` service, add certificate checking yourself.
+- **Your Wi-Fi password, `HTTP_URL` and auth header are inside the built binary** (and on the knob's flash,
+  readable over USB). Do not share a binary you built with your `secrets.h`. A webhook ID or token in the URL is a secret too —
+  if the knob is lost, change the Wi-Fi password and revoke the webhook / token.
+
 ### Serial commands
 
 Open the serial port (115200) and send one character:
