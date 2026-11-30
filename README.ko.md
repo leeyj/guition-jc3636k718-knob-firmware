@@ -2,6 +2,8 @@
 
 [English](README.md) | **한국어**
 
+<p align="center"><img src="docs/banner/banner.png" width="100%" alt="Guition JC3636K718 데스크 다이얼 펌웨어와 PC agent 원형 메뉴"></p>
+
 **Guition JC3636K718**(1.8인치 원형 360×360 LCD, 노브, 터치, 진동, 하단 LED 링, 배터리)용 Arduino 펌웨어입니다.
 책상 위 USB·블루투스 노브로 씁니다. PC 음량, 마우스 휠 스크롤, 미디어 키, 타이머, 손장난 모드,
 PC 화면의 원형 단축키 메뉴가 있고, 가만히 두면 고양이가 나옵니다.

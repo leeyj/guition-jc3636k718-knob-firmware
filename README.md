@@ -2,6 +2,8 @@
 
 **English** | [한국어](README.ko.md)
 
+<p align="center"><img src="docs/banner/banner.png" width="100%" alt="Guition JC3636K718 desk knob firmware with the PC agent radial menu"></p>
+
 Arduino firmware for the **Guition JC3636K718** (1.8" round 360×360 LCD, rotary knob, touch, haptics,
 bottom LED ring, battery) that turns it into a USB / Bluetooth desk knob: PC volume, mouse-wheel scrolling,
 media keys, a timer, a fidget toy, and a radial shortcut menu on your PC — with a cat that keeps you company when idle.
