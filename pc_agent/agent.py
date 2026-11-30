@@ -15,6 +15,7 @@ import threading
 import time
 
 import hid_log
+import i18n
 import overlay
 import cfgcheck
 import paths
@@ -50,7 +51,7 @@ class Agent(t0_mouse.T0):
             h = hid_log.open_knob()
             if h is None:
                 if not said_wait:
-                    print("[agent] knob not found - waiting (USB, Radial mode needs no setup)", flush=True)
+                    print("[agent] knob not found - waiting (USB or Bluetooth; Radial mode needs no setup)", flush=True)
                     said_wait = True
                 time.sleep(2)
                 continue
@@ -88,11 +89,11 @@ class Agent(t0_mouse.T0):
         user32.PostMessageW(self.ov.hwnd, WM_APP_KNOB, 0, 0)
 
     def tray_tip(self):
-        return super().tray_tip() + (" · 다이얼 연결됨" if self.knob else " · 다이얼 없음")
+        return super().tray_tip() + " · " + i18n.t("tray.tip_dial_on" if self.knob else "tray.tip_dial_off")
 
     def tray_items(self):
         items = super().tray_items()
-        items.insert(2, (0, "다이얼: " + ("연결됨" if self.knob else "없음 (USB · Radial 모드)")))
+        items.insert(2, (0, i18n.t("tray.dial_on" if self.knob else "tray.dial_off")))
         return items
 
     def _dial(self, kind, delta):

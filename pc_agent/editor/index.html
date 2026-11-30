@@ -1,86 +1,92 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>다이얼 메뉴 설정</title>
+<title>Dial menu settings</title>
 <link rel="stylesheet" href="editor.css">
 </head>
+<!-- Text comes from lang/<code>.json: data-i18n = textContent, data-i18n-title / -placeholder = attributes.
+     Never innerHTML: language files can come from anyone. -->
 <body>
 <header class="bar">
-  <h1>다이얼 메뉴 설정</h1>
+  <h1 data-i18n="editor.title"></h1>
   <span id="status" class="status"></span>
-  <button id="btn-reload" class="ghost" title="config.json 다시 불러오기 (고친 것 버림)">되돌리기</button>
-  <button id="btn-save" class="primary" disabled>저장</button>
+  <button id="btn-reload" class="ghost" data-i18n="editor.reload" data-i18n-title="editor.reload_tip"></button>
+  <button id="btn-save" class="primary" disabled data-i18n="editor.save"></button>
 </header>
 
 <main class="layout">
   <aside class="side">
     <section class="card">
-      <h2>전체</h2>
+      <h2 data-i18n="editor.general"></h2>
       <label class="field">
-        <span>메뉴 열기 단축키</span>
+        <span data-i18n="editor.language"></span>
+        <select id="g-lang"></select>
+      </label>
+      <label class="field">
+        <span data-i18n="editor.hotkey"></span>
         <div class="keyrow">
           <input id="g-hotkey" class="mono" spellcheck="false">
-          <button class="rec" data-rec="hotkey" title="눌러서 녹화">녹화</button>
+          <button class="rec" data-rec="hotkey" data-i18n="editor.rec" data-i18n-title="editor.rec_tip"></button>
         </div>
         <small class="err" id="g-hotkey-err"></small>
       </label>
       <div class="two">
-        <label class="field"><span>자동 닫힘 (초)</span><input id="g-idle" type="number" min="0.5" max="60" step="0.5"></label>
-        <label class="field"><span>메뉴 크기 (px)</span><input id="g-size" type="number" min="150" max="800" step="10"></label>
+        <label class="field"><span data-i18n="editor.idle"></span><input id="g-idle" type="number" min="0.5" max="60" step="0.5"></label>
+        <label class="field"><span data-i18n="editor.size"></span><input id="g-size" type="number" min="150" max="800" step="10"></label>
       </div>
       <div class="two">
-        <label class="field"><span>누르는 시간 (ms)</span><input id="g-hold" type="number" min="0" step="10"></label>
-        <label class="field"><span>키 사이 (ms)</span><input id="g-gap" type="number" min="0" step="10"></label>
+        <label class="field"><span data-i18n="editor.hold_ms"></span><input id="g-hold" type="number" min="0" step="10"></label>
+        <label class="field"><span data-i18n="editor.gap_ms"></span><input id="g-gap" type="number" min="0" step="10"></label>
       </div>
-      <small class="hint">타이밍은 칸 &gt; 세트 &gt; 전체 순으로 가까운 값이 쓰임. 비우면 위의 값을 따름.</small>
+      <small class="hint" data-i18n="editor.hint_timing"></small>
     </section>
 
     <section class="card grow">
       <div class="head">
-        <h2>세트</h2>
-        <button id="btn-add-set" class="ghost small">+ 세트</button>
+        <h2 data-i18n="editor.sets"></h2>
+        <button id="btn-add-set" class="ghost small" data-i18n="editor.add_set"></button>
       </div>
       <ol id="sets" class="sets"></ol>
-      <small class="hint">맨 위 = agent 를 켤 때 세트. 다이얼 Radial 에서 쓸기: 손가락 ← 다음 세트, → 앞 세트.</small>
+      <small class="hint" data-i18n="editor.hint_sets"></small>
     </section>
   </aside>
 
   <section class="card main">
     <div class="set-head">
-      <label class="field grow"><span>세트 이름</span><input id="s-name"></label>
-      <label class="field narrow"><span>누르는 시간</span><input id="s-hold" type="number" min="0" step="10"></label>
-      <label class="field narrow"><span>키 사이</span><input id="s-gap" type="number" min="0" step="10"></label>
+      <label class="field grow"><span data-i18n="editor.set_name"></span><input id="s-name"></label>
+      <label class="field narrow"><span data-i18n="editor.hold"></span><input id="s-hold" type="number" min="0" step="10"></label>
+      <label class="field narrow"><span data-i18n="editor.gap"></span><input id="s-gap" type="number" min="0" step="10"></label>
     </div>
     <div class="slots-head">
-      <span></span><span>아이콘</span><span>이름</span><span>키</span><span>누름</span><span>사이</span><span></span>
+      <span></span><span data-i18n="editor.col_icon"></span><span data-i18n="editor.col_label"></span><span data-i18n="editor.col_keys"></span><span data-i18n="editor.col_hold"></span><span data-i18n="editor.col_gap"></span><span></span>
     </div>
     <ol id="slots" class="slots"></ol>
     <div class="slots-foot">
-      <button id="btn-add-slot" class="ghost">+ 칸</button>
-      <small class="hint">키: <b>+</b> = 같이, <b>,</b> = 차례로 (예 <code>ctrl+shift+l</code>, <code>alt,h,g,a,l</code>). 녹화 중 Win 키는 시작 메뉴가 열리니 직접 입력.</small>
+      <button id="btn-add-slot" class="ghost" data-i18n="editor.add_slot"></button>
+      <small class="hint" data-i18n="editor.hint_keys"></small>
     </div>
   </section>
 
   <aside class="card preview">
-    <h2>미리 보기</h2>
+    <h2 data-i18n="editor.preview"></h2>
     <div class="disc"><img id="pv" alt=""><p id="pv-err" class="err"></p></div>
-    <small class="hint">칸을 누르면 그 칸이 선택된 모양.</small>
+    <small class="hint" data-i18n="editor.hint_preview"></small>
   </aside>
 </main>
 
 <dialog id="icon-dlg">
   <form method="dialog" class="dlg">
     <div class="head">
-      <h2>아이콘</h2>
-      <input id="icon-q" class="mono" placeholder="코드 찾기 (예 E7A)" spellcheck="false" autocomplete="off">
-      <button value="none" class="ghost small" id="icon-none">없음</button>
-      <button value="cancel" class="ghost small">닫기</button>
+      <h2 data-i18n="editor.icon"></h2>
+      <input id="icon-q" class="mono" data-i18n-placeholder="editor.icon_search" spellcheck="false" autocomplete="off">
+      <button value="none" class="ghost small" id="icon-none" data-i18n="editor.icon_none"></button>
+      <button value="cancel" class="ghost small" data-i18n="editor.close"></button>
     </div>
-    <h3>자주 쓰는 것</h3>
+    <h3 data-i18n="editor.icon_common"></h3>
     <div id="icon-fav" class="glyphs"></div>
-    <h3>전체 <span id="icon-count"></span></h3>
+    <h3><span data-i18n="editor.icon_all"></span> <span id="icon-count"></span></h3>
     <div id="icon-all" class="glyphs"></div>
   </form>
 </dialog>

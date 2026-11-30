@@ -8,6 +8,7 @@ import os
 import re
 
 import actions
+import i18n
 import paths
 
 CONFIG_PATH = paths.CONFIG_PATH
@@ -24,8 +25,9 @@ class ConfigError(ValueError):
 
 class Settings:
     """What the agent uses. Times in seconds."""
-    def __init__(self, cfg, hotkey, hk, idle_s, base_px, sets):
+    def __init__(self, cfg, hotkey, hk, idle_s, base_px, sets, language):
         self.cfg = cfg
+        self.language = language      # "auto" or a language file code (missing file -> English)
         self.hotkey = hotkey          # text, e.g. "alt+`"
         self.hk_mods, self.hk_vk = hk
         self.idle_s = idle_s
@@ -70,6 +72,9 @@ def check(cfg):
         raise ConfigError(f"hotkey: {e}")
     if hk[0] == 0:
         raise ConfigError("hotkey: needs at least one of ctrl / alt / shift / win")
+    language = cfg.get("language", i18n.AUTO)
+    if not isinstance(language, str) or not (language == i18n.AUTO or i18n.CODE_RE.match(language)):
+        raise ConfigError(f"language: 'auto' or a code like 'en', 'ko', 'pt-BR', got {language!r}")
     idle_s = float(_num(cfg, "idle_close_s", 3, 0.5, 60, "config"))
     base_px = int(_num(cfg, "size_px", 300, 150, 800, "config"))
     top = _timing(_obj(cfg.get("key_timing", {}), "key_timing"), (DEFAULT_HOLD_MS, DEFAULT_GAP_MS), "key_timing")
@@ -110,7 +115,7 @@ def check(cfg):
             hold, gap = _timing(s, base, sw)
             out.append({"label": label, "icon": icon, "keys": keys, "timing": (hold / 1000.0, gap / 1000.0)})
         out_sets.append((name, out))
-    return Settings(cfg, hotkey, hk, idle_s, base_px, out_sets)
+    return Settings(cfg, hotkey, hk, idle_s, base_px, out_sets, language)
 
 
 def dumps(cfg):

@@ -24,9 +24,9 @@ import webview  # noqa: E402  (after the ssl stand-in)
 
 import cfgcheck
 import draw
+import i18n
 
 UI = paths.res("editor", "index.html")
-TITLE = "다이얼 메뉴 설정"
 
 user32 = C.WinDLL("user32", use_last_error=True)
 kernel32 = C.WinDLL("kernel32", use_last_error=True)
@@ -50,13 +50,14 @@ def _mtime():
 
 
 def _ask(text):
-    return user32.MessageBoxW(None, text, TITLE, MB_YESNO | MB_ICONWARNING) == IDYES
+    return user32.MessageBoxW(None, text, i18n.t("editor.title"), MB_YESNO | MB_ICONWARNING) == IDYES
 
 
 class Api:
     def __init__(self):
         self.dirty = False
         self.loaded_mtime = None
+        self._win = None  # set after the window exists ('_' = not exposed to JS)
         with open(paths.res("editor", "glyphs.json"), encoding="utf-8") as f:
             self.glyphs = json.load(f)["codes"]
 
@@ -69,12 +70,21 @@ class Api:
             except cfgcheck.ConfigError as e:
                 err = str(e)
         except (cfgcheck.ConfigError, OSError) as e:
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": str(e), **self.strings(i18n.from_config_file())}
         self.loaded_mtime = _mtime()
-        return {"ok": True, "cfg": cfg, "error": err, "glyphs": self.glyphs,
+        lang = self.strings(cfg.get("language", i18n.AUTO) if isinstance(cfg, dict) else i18n.AUTO)
+        return {"ok": True, "cfg": cfg, "error": err, "glyphs": self.glyphs, **lang,
                 "path": cfgcheck.CONFIG_PATH, "slots_max": cfgcheck.SLOTS_MAX,
                 "ms_max": cfgcheck.KEY_MS_MAX,
                 "defaults": {"hold_ms": cfgcheck.DEFAULT_HOLD_MS, "gap_ms": cfgcheck.DEFAULT_GAP_MS}}
+
+    def strings(self, setting):
+        """UI text for a 'language' setting (the settings window re-labels itself when it changes)."""
+        code = i18n.use(setting)
+        if self._win is not None:
+            self._win.set_title(i18n.t("editor.title"))
+        return {"lang": code, "strings": i18n.strings_for(code), "languages": i18n.available(),
+                "windows_lang": i18n.windows_language()}
 
     def check(self, cfg):
         try:
@@ -100,8 +110,8 @@ class Api:
 
     def save(self, cfg):
         if self.loaded_mtime is not None and _mtime() != self.loaded_mtime:
-            if not _ask("config.json 이 이 창을 연 뒤에 밖에서 바뀌었습니다.\n덮어쓸까요?"):
-                return {"ok": False, "error": "저장 안 함 (밖에서 바뀐 파일)"}
+            if not _ask(i18n.t("editor.ask_overwrite")):
+                return {"ok": False, "error": i18n.t("editor.not_saved_external")}
         try:
             cfgcheck.save(cfg)
         except (cfgcheck.ConfigError, OSError) as e:
@@ -128,10 +138,13 @@ class Api:
 
 
 def _focus_existing():
-    hwnd = user32.FindWindowW(None, TITLE)
-    if hwnd:
-        user32.ShowWindow(hwnd, SW_RESTORE)
-        user32.SetForegroundWindow(hwnd)
+    # the open window may use another language than this process (changed but not saved): try every title
+    for code, _ in i18n.available():
+        hwnd = user32.FindWindowW(None, i18n.strings_for(code)["editor.title"])
+        if hwnd:
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+            return
 
 
 def main():
@@ -140,12 +153,14 @@ def main():
         _focus_existing()
         return
     paths.ensure_config()
+    i18n.use(i18n.from_config_file())
     api = Api()
-    win = webview.create_window(TITLE, UI, js_api=api, width=1240, height=820,
+    win = webview.create_window(i18n.t("editor.title"), UI, js_api=api, width=1240, height=820,
                                 min_size=(980, 640), background_color="#1c1c1e")
+    api._win = win
 
     def on_closing():
-        if api.dirty and not _ask("저장하지 않은 변경이 있습니다. 그래도 닫을까요?"):
+        if api.dirty and not _ask(i18n.t("editor.ask_close")):
             return False
         return True
 

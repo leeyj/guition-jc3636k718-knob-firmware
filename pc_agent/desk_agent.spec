@@ -38,8 +38,11 @@ a = Analysis(
         (os.path.join(SRC, "editor", "glyphs.json"), "editor"),
         (os.path.join(SRC, "agent.ico"), "."),
         (os.path.join(SRC, "config.json.sample"), "."),
+        (os.path.join(SRC, "config.ko.json.sample"), "."),
+        (os.path.join(SRC, "lang", "en.json"), "lang"),
+        (os.path.join(SRC, "lang", "ko.json"), "lang"),
     ],
-    hiddenimports=["agent", "config_editor"],
+    hiddenimports=["agent", "config_editor", "i18n"],
     excludes=EXCLUDES,
     noarchive=False,
 )

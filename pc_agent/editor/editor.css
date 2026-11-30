@@ -53,14 +53,15 @@ button.icon-only:hover { color: var(--text); }
 button.danger:hover { color: var(--danger); }
 button.rec.on { background: var(--rec); color: #000; }
 
-input {
+input, select {
   font: inherit; color: var(--text); background: var(--field);
   border: 1px solid transparent; border-radius: 7px; padding: 6px 8px; width: 100%; min-width: 0;
 }
-input:focus { outline: none; border-color: var(--accent); }
+input:focus, select:focus { outline: none; border-color: var(--accent); }
 input.bad { border-color: var(--danger); }
 input[type=number] { text-align: right; }
 input::placeholder { color: #6e6e73; }
+select option { background: var(--field); color: var(--text); }
 
 .layout {
   flex: 1; min-height: 0;

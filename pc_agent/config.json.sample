@@ -1,34 +1,35 @@
 {
+  "language": "auto",
   "hotkey": "alt+`",
   "idle_close_s": 3,
   "size_px": 300,
   "key_timing": {"hold_ms": 0, "gap_ms": 30},
   "sets": [
     {
-      "name": "PowerPoint 정렬",
+      "name": "PowerPoint align",
       "key_timing": {"gap_ms": 100},
       "slots": [
-        {"label": "왼쪽", "icon": "E8E4", "keys": "alt,h,g,a,l"},
-        {"label": "가운데", "icon": "E8E3", "keys": "alt,h,g,a,c"},
-        {"label": "오른쪽", "icon": "E8E2", "keys": "alt,h,g,a,r"},
-        {"label": "위쪽", "icon": "E70E", "keys": "alt,h,g,a,t"},
-        {"label": "중간", "icon": "E8B3", "keys": "alt,h,g,a,m"},
-        {"label": "아래쪽", "icon": "E70D", "keys": "alt,h,g,a,b"},
-        {"label": "가로 간격", "icon": "E8A9", "keys": "alt,h,g,a,h"},
-        {"label": "세로 간격", "icon": "E8A9", "keys": "alt,h,g,a,v"}
+        {"label": "Left", "icon": "E8E4", "keys": "alt,h,g,a,l"},
+        {"label": "Center", "icon": "E8E3", "keys": "alt,h,g,a,c"},
+        {"label": "Right", "icon": "E8E2", "keys": "alt,h,g,a,r"},
+        {"label": "Top", "icon": "E70E", "keys": "alt,h,g,a,t"},
+        {"label": "Middle", "icon": "E8B3", "keys": "alt,h,g,a,m"},
+        {"label": "Bottom", "icon": "E70D", "keys": "alt,h,g,a,b"},
+        {"label": "Space across", "icon": "E8A9", "keys": "alt,h,g,a,h"},
+        {"label": "Space down", "icon": "E8A9", "keys": "alt,h,g,a,v"}
       ]
     },
     {
       "name": "Excel",
       "slots": [
-        {"label": "실행 취소", "icon": "E7A7", "keys": "ctrl+z"},
-        {"label": "다시 실행", "icon": "E7A6", "keys": "ctrl+y"},
-        {"label": "셀 서식", "icon": "E790", "keys": "ctrl+1"},
-        {"label": "필터", "icon": "E71C", "keys": "ctrl+shift+l"},
-        {"label": "셀 삽입", "icon": "E710", "keys": "ctrl+shift+="},
-        {"label": "셀 삭제", "icon": "E738", "keys": "ctrl+-"},
-        {"label": "선택하여 붙여넣기", "icon": "E77F", "keys": "ctrl+alt+v"},
-        {"label": "굵게", "icon": "E8DD", "keys": "ctrl+b"}
+        {"label": "Undo", "icon": "E7A7", "keys": "ctrl+z"},
+        {"label": "Redo", "icon": "E7A6", "keys": "ctrl+y"},
+        {"label": "Format cells", "icon": "E790", "keys": "ctrl+1"},
+        {"label": "Filter", "icon": "E71C", "keys": "ctrl+shift+l"},
+        {"label": "Insert cells", "icon": "E710", "keys": "ctrl+shift+="},
+        {"label": "Delete cells", "icon": "E738", "keys": "ctrl+-"},
+        {"label": "Paste special", "icon": "E77F", "keys": "ctrl+alt+v"},
+        {"label": "Bold", "icon": "E8DD", "keys": "ctrl+b"}
       ]
     }
   ]

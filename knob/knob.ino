@@ -6,7 +6,7 @@
  * What it does
  *   - USB composite device: CDC (log + 1200 bps reset for flashing) + HID Consumer Control + wheel-only mouse
  *     + vendor HID (Radial mode events for the PC agent)
- *   - Bluetooth LE HID: the same Consumer Control + wheel when USB is not connected (3 pairing slots)
+ *   - Bluetooth LE HID: the same Consumer Control + wheel + Radial vendor report when USB is not connected (3 pairing slots)
  *   - Modes (modes.h): PC volume / Scroll (| Media) / Timer / Toy / BT / Radial.
  *     Long-press the screen = mode list (turn or swipe, tap anywhere to pick)
  *       PC volume: detent = volume key, tap = play/pause, speaker icon = mute
@@ -19,8 +19,9 @@
  *   - Bottom LED ring (12x WS2812): dim mode colour, brighter while turning
  *   - Haptics: DRV2605L in LRA mode, a tick when a finger lands, per-mode effects and "end stop" bumps
  *   - Idle face: a cat that blinks and looks around (face_cat.c + eyes drawn in code)
- *   - Battery: voltage on the info line. When the PC is not holding the USB link -> dim after 30 s,
- *     deep sleep after 3 min, knob or touch wakes it. Logs how long the last battery run lasted ("bat 5h12m")
+ *   - Battery: 5-step symbol at the bottom, version + voltage under the mode list. When the PC is not holding
+ *     the USB link -> dim after 30 s, deep sleep after 3 min, knob or touch wakes it. Logs how long the last
+ *     battery run lasted ("bat 5h12m", boot log) and a discharge curve (serial 'v')
  *   - RAM log: every log line is also kept in PSRAM (1 MB) - send 'l' over serial to dump it (see README)
  *
  * Pins: verified on real hardware - see README "Pins". Check your board first.
@@ -41,7 +42,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.2.1"
+#define FW_VERSION "1.2.4"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -185,7 +186,7 @@ LV_FONT_DECLARE(font_clock80);
 static esp_lcd_panel_handle_t panel = NULL;
 static esp_lcd_panel_io_handle_t lcd_io = NULL;   // kept for the sleep-in command
 static lv_display_t *disp = NULL;
-static lv_obj_t *arc, *icon, *target, *info, *mute_btn, *tlabel, *accel_btn, *accel_lbl, *page_dot[2];
+static lv_obj_t *arc, *icon, *target, *bat_lbl, *mute_btn, *tlabel, *accel_btn, *accel_lbl, *page_dot[2];
 static lv_obj_t *bt_status, *forget_btn;          // BT mode: slot status line, forget button
 static lv_obj_t *menu = NULL, *menu_items[N_MODES];
 static lv_timer_t *menu_timer = NULL;
@@ -530,6 +531,8 @@ static void knob_timer_cb(void *) {
 //  - Input is sent only from hand actions (knob / tap). With USB up, input goes over USB only (one path per action)
 #define BT_RID_CONSUMER 1
 #define BT_RID_WHEEL    2
+#define BT_RID_AGENT    6     // Radial vendor report = same ID and shape as USB, so the PC agent reads both paths with the same code
+static_assert(BT_RID_AGENT == HID_REPORT_ID_VENDOR, "BLE vendor report ID must match the USB one");
 static const uint8_t BT_REPORT_MAP[] = {
   0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, BT_RID_CONSUMER,                     // Consumer Control (one 16-bit usage)
   0x15, 0x00, 0x26, 0xFF, 0x03, 0x19, 0x00, 0x2A, 0xFF, 0x03, 0x75, 0x10, 0x95, 0x01, 0x81, 0x00,
@@ -541,6 +544,14 @@ static const uint8_t BT_REPORT_MAP[] = {
   0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06,   // X, Y, Wheel
   0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,                     // AC Pan
   0xC0, 0xC0,
+  // Radial: byte-for-byte the same 63-byte In / Out / Feature as USB USBHIDVendor(63). Only 4 In bytes and the
+  // arrival of Out are used today; the spare room means later additions keep the descriptor (a new descriptor =
+  // re-pair on every PC). 63+3 > default MTU 23 -> NimBLE preferred MTU 256, the negotiated value is logged as [bt] mtu
+  0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, BT_RID_AGENT,
+  0x09, 0x02, 0x15, 0x00, 0x25, 0xFF, 0x75, 0x08, 0x95, AGENT_REPORT_SIZE, 0x81, 0x02,   // Input
+  0x09, 0x03, 0x15, 0x00, 0x25, 0xFF, 0x75, 0x08, 0x95, AGENT_REPORT_SIZE, 0x91, 0x02,   // Output ("agent alive")
+  0x09, 0x04, 0x15, 0x00, 0x25, 0xFF, 0x75, 0x08, 0x95, AGENT_REPORT_SIZE, 0xB1, 0x02,   // Feature (unused, same as USB)
+  0xC0,
 };
 #define BT_NONE BLE_HS_CONN_HANDLE_NONE
 // ESP32 core 3.3.x pitfall: at boot initArduino() asks bleInUse() (weak, default false) and releases the BLE
@@ -677,14 +688,22 @@ class BtSecCb : public BLESecurityCallbacks {
 // The core's BLEHIDDevice does not work here: the NimBLE BLEService::addCharacteristic silently drops a second
 // characteristic with the same UUID (0x2A4D report) -> the wheel report has no handle, the host only subscribes
 // to the consumer report, and notifying the wheel asserts. The library only handles connection, security, advertising
-enum BtAttr : uintptr_t { A_MAP = 1, A_INFO, A_CTRL, A_PROTO, A_REP_CC, A_REP_WHEEL, A_REF_CC, A_REF_WHEEL, A_BAT, A_MANU, A_PNP };
-static uint16_t bt_h_cc = 0, bt_h_wheel = 0, bt_h_bat = 0;     // value handles (filled in by ble_gatts_start)
+enum BtAttr : uintptr_t { A_MAP = 1, A_INFO, A_CTRL, A_PROTO, A_REP_CC, A_REP_WHEEL, A_REF_CC, A_REF_WHEEL, A_BAT, A_MANU, A_PNP,
+                          A_REP_AG_IN, A_REP_AG_OUT, A_REP_AG_FEAT, A_REF_AG_IN, A_REF_AG_OUT, A_REF_AG_FEAT };
+static uint16_t bt_h_cc = 0, bt_h_wheel = 0, bt_h_bat = 0, bt_h_agent = 0;   // value handles (filled in by ble_gatts_start)
 static uint8_t bt_v_cc[2], bt_v_wheel[5];                     // last report sent (what the host reads)
+static uint8_t bt_v_agent[AGENT_REPORT_SIZE];                 // Radial In (last event); reading Out / Feature gives zeros
+static const uint8_t BT_ZERO63[AGENT_REPORT_SIZE] = {};
+// host task -> loop: how many Radial Out reports arrived (content ignored). The loop stamps the time itself -
+// passing millis() from the host task could be 1 ms ahead of the loop's millis(), the subtraction wrapped and
+// "agent gone" flickered (fixed in 1.2.4)
+static volatile uint32_t bt_agent_out_n = 0;
 static uint8_t bt_proto = 1;                                  // Protocol Mode: 1 = Report
 static uint8_t bt_bat_level = 100;
 static const uint8_t BT_HID_INFO[4] = {0x11, 0x01, 0x00, 0x02};   // bcdHID 1.11, country 0, flags NormallyConnectable
 static const uint8_t BT_REF_CC[2] = {BT_RID_CONSUMER, 0x01};       // Report Reference: ID, 1 = Input
 static const uint8_t BT_REF_WHEEL[2] = {BT_RID_WHEEL, 0x01};
+static const uint8_t BT_REF_AG_IN[2] = {BT_RID_AGENT, 0x01}, BT_REF_AG_OUT[2] = {BT_RID_AGENT, 0x02}, BT_REF_AG_FEAT[2] = {BT_RID_AGENT, 0x03};
 static const uint8_t BT_PNP[7] = {0x02, 0x3A, 0x30, 0x17, 0x8D, 0x00, 0x01};   // USB-IF source, VID 303A (Espressif), PID 8D17, 1.00 (little endian)
 static const char BT_MANU[] = "DIY";
 
@@ -704,12 +723,21 @@ static int bt_gatt_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_c
       case A_BAT:       p = &bt_bat_level; n = 1; break;
       case A_MANU:      p = BT_MANU;       n = sizeof(BT_MANU) - 1; break;
       case A_PNP:       p = BT_PNP;        n = sizeof(BT_PNP); break;
+      case A_REP_AG_IN:   p = bt_v_agent; n = sizeof(bt_v_agent); break;
+      case A_REP_AG_OUT:
+      case A_REP_AG_FEAT: p = BT_ZERO63;  n = sizeof(BT_ZERO63); break;
+      case A_REF_AG_IN:   p = BT_REF_AG_IN;   n = 2; break;
+      case A_REF_AG_OUT:  p = BT_REF_AG_OUT;  n = 2; break;
+      case A_REF_AG_FEAT: p = BT_REF_AG_FEAT; n = 2; break;
       default: return BLE_ATT_ERR_UNLIKELY;
     }
     return os_mbuf_append(ctxt->om, p, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
   }
   if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
     if (k == A_PROTO && OS_MBUF_PKTLEN(ctxt->om) >= 1) os_mbuf_copydata(ctxt->om, 0, 1, &bt_proto);
+    // Radial Out = "agent alive": counted only from the selected slot's host on the current encrypted link
+    // (content ignored). Feature writes are accepted and dropped
+    if (k == A_REP_AG_OUT && bt_ready && conn == bt_conn) bt_agent_out_n = bt_agent_out_n + 1;   // only the host task writes it
     return 0;                                    // Control Point (suspend / exit suspend): accepted and ignored
   }
   return BLE_ATT_ERR_UNLIKELY;
@@ -722,8 +750,11 @@ static const ble_uuid16_t U_MAP = BLE_UUID16_INIT(0x2A4B), U_INFO = BLE_UUID16_I
 
 static ble_gatt_dsc_def bt_dsc_cc[] = {{(ble_uuid_t *)&U_REF, BLE_ATT_F_READ, 0, bt_gatt_access, (void *)A_REF_CC}, {}};
 static ble_gatt_dsc_def bt_dsc_wheel[] = {{(ble_uuid_t *)&U_REF, BLE_ATT_F_READ, 0, bt_gatt_access, (void *)A_REF_WHEEL}, {}};
+static ble_gatt_dsc_def bt_dsc_ag_in[] = {{(ble_uuid_t *)&U_REF, BLE_ATT_F_READ, 0, bt_gatt_access, (void *)A_REF_AG_IN}, {}};
+static ble_gatt_dsc_def bt_dsc_ag_out[] = {{(ble_uuid_t *)&U_REF, BLE_ATT_F_READ, 0, bt_gatt_access, (void *)A_REF_AG_OUT}, {}};
+static ble_gatt_dsc_def bt_dsc_ag_feat[] = {{(ble_uuid_t *)&U_REF, BLE_ATT_F_READ, 0, bt_gatt_access, (void *)A_REF_AG_FEAT}, {}};
 
-static ble_gatt_chr_def bt_chr_hid[7];
+static ble_gatt_chr_def bt_chr_hid[10];
 static ble_gatt_chr_def bt_chr_bas[2];
 static ble_gatt_chr_def bt_chr_dis[3];
 static ble_gatt_svc_def bt_svcs[4];
@@ -745,7 +776,10 @@ static int bt_gatt_register() {
   bt_chr(bt_chr_hid[3], U_PROTO, A_PROTO, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE_NO_RSP);
   bt_chr(bt_chr_hid[4], U_REP, A_REP_CC, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, &bt_h_cc, bt_dsc_cc);
   bt_chr(bt_chr_hid[5], U_REP, A_REP_WHEEL, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, &bt_h_wheel, bt_dsc_wheel);
-  bt_chr_hid[6] = {};
+  bt_chr(bt_chr_hid[6], U_REP, A_REP_AG_IN, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, &bt_h_agent, bt_dsc_ag_in);
+  bt_chr(bt_chr_hid[7], U_REP, A_REP_AG_OUT, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP, NULL, bt_dsc_ag_out);
+  bt_chr(bt_chr_hid[8], U_REP, A_REP_AG_FEAT, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE, NULL, bt_dsc_ag_feat);
+  bt_chr_hid[9] = {};
   bt_chr(bt_chr_bas[0], U_BAT, A_BAT, BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, &bt_h_bat);
   bt_chr_bas[1] = {};
   bt_chr(bt_chr_dis[0], U_MANU, A_MANU, BLE_GATT_CHR_F_READ);
@@ -761,15 +795,19 @@ static int bt_gatt_register() {
 }
 
 // Subscriptions (CCCD) - did the host turn on report notifications (GAP event listener, separate from the library)
-static volatile uint16_t bt_sub_cc = 0, bt_sub_wheel = 0;
+static volatile uint16_t bt_sub_cc = 0, bt_sub_wheel = 0, bt_sub_agent = 0;
 static struct ble_gap_event_listener bt_gap_listener;
 static int bt_gap_event(struct ble_gap_event *ev, void *) {
   if (ev->type == BLE_GAP_EVENT_SUBSCRIBE) {
     uint16_t h = ev->subscribe.attr_handle, v = ev->subscribe.cur_notify;
     if (h == bt_h_cc) bt_sub_cc = v;
     else if (h == bt_h_wheel) bt_sub_wheel = v;
+    else if (h == bt_h_agent) bt_sub_agent = v;
     DLog.printf("[bt] subscribe handle %u = %u (%s)\n", (unsigned)h, (unsigned)v,
-                h == bt_h_cc ? "consumer" : h == bt_h_wheel ? "wheel" : h == bt_h_bat ? "battery" : "other");
+                h == bt_h_cc ? "consumer" : h == bt_h_wheel ? "wheel" : h == bt_h_agent ? "agent" : h == bt_h_bat ? "battery" : "other");
+  } else if (ev->type == BLE_GAP_EVENT_MTU) {   // the 63-byte Radial In needs MTU >= 66 to go in one notification
+    DLog.printf("[bt] mtu %u (conn %u)%s\n", (unsigned)ev->mtu.value, (unsigned)ev->mtu.conn_handle,
+                ev->mtu.value < AGENT_REPORT_SIZE + 3 ? " - too small for Radial report" : "");
   }
   return 0;
 }
@@ -885,14 +923,25 @@ static bool bt_send_wheel(int8_t wheel, int8_t pan) {
   return bt_notify(bt_h_wheel, bt_v_wheel, r, sizeof r);
 }
 
-// Battery level (HOGP battery service - Windows shows it as % in the Bluetooth list). Rough guess from the
-// voltage (3.5 V = 0 %, 4.15 V = 100 %), 100 on USB power. There is no fuel gauge chip, so the knob
-// screen shows only the voltage, never a %
+// Battery % guess. Provisional curve = the table in the board vendor's sample firmware (marked there as
+// unfinished, to be tuned per device). Once bat_curve_log() has a full discharge, this table can be replaced
+static const int16_t BAT_MV[]  = {3200, 3250, 3390, 3570, 3740, 3840, 4100};
+static const int8_t  BAT_PCT[] = {   0,    4,   20,   40,   60,   80,  100};
+static int bat_pct(int32_t mv) {
+  const int n = sizeof BAT_MV / sizeof BAT_MV[0];
+  if (mv <= BAT_MV[0]) return 0;
+  if (mv >= BAT_MV[n - 1]) return 100;
+  for (int i = 1; i < n; i++)
+    if (mv < BAT_MV[i]) return BAT_PCT[i - 1] + (int)((mv - BAT_MV[i - 1]) * (BAT_PCT[i] - BAT_PCT[i - 1]) / (BAT_MV[i] - BAT_MV[i - 1]));
+  return 100;
+}
+
+// Battery level (HOGP battery service - Windows shows it as % in the Bluetooth list). From the curve above,
+// 100 on USB power. There is no fuel gauge chip, so it is rough - the knob screen shows a 5-step symbol, not a %
 static void bt_battery(int32_t mv, bool usb_power) {
   static int last = -1;
   if (!bt_up) return;
-  int pct = usb_power ? 100 : (int)((mv - 3500) * 100 / (4150 - 3500));
-  pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+  int pct = usb_power ? 100 : bat_pct(mv);
   if (pct == last) return;
   last = pct;
   bt_bat_level = (uint8_t)pct;
@@ -921,12 +970,16 @@ static bool hid_send(uint16_t key, int times = 1) {
 static uint32_t agent_seen_t = 0;
 static bool agent_alive() { return agent_seen_t && millis() - agent_seen_t < AGENT_ALIVE_MS; }
 
-// Radial events: USB only - unlike hid_send, never over BLE. Called from hand actions only
+// Radial events: over USB when USB is up, otherwise to the selected slot's BLE host (one path per action).
+// Called from hand actions only
 static uint8_t agent_seq = 0;
 static bool agent_send(uint8_t ev, int8_t delta) {
-  if (!usb_live()) return false;
-  uint8_t r[4] = {ev, (uint8_t)delta, ++agent_seq, AGENT_PROTO_VER};   // the core pads it to one 63-byte report
-  return AgentHID.write(r, sizeof r) == sizeof r;
+  uint8_t r[AGENT_REPORT_SIZE] = {ev, (uint8_t)delta, (uint8_t)(agent_seq + 1), AGENT_PROTO_VER};   // rest is 0
+  bool ok;
+  if (usb_live()) ok = AgentHID.write(r, 4) == 4;   // the core pads it to one 63-byte report
+  else ok = bt_notify(bt_h_agent, bt_v_agent, r, sizeof r);
+  if (ok) agent_seq++;
+  return ok;
 }
 
 // ---------- HTTP mode (KNOB_WIFI) ----------
@@ -1222,10 +1275,11 @@ static void apply_mode() {
   } else if (bt) {                            // top = slot being viewed (white if paired), status line below
     live = bt_slot_ok[bt_view];
     lv_label_set_text(target, BT_SLOT_NAMES[bt_view]);
-  } else if (agent) {                         // USB only. Grey while the PC agent is not listening
-    bool alive = agent_alive();
-    live = usb_ok_now && alive;
-    lv_label_set_text_fmt(target, "%s%s", MODES[cur_mode].name, !usb_ok_now ? " (USB off)" : !alive ? " (no agent)" : "");
+  } else if (agent) {                         // USB or BLE. Grey while the PC agent is not listening
+    bool alive = agent_alive(), link = usb_ok_now || bt_ready;
+    live = link && alive;
+    lv_label_set_text_fmt(target, "%s%s", MODES[cur_mode].name,
+                          !link ? (bt_slot_ok[bt_sel] ? " (BT ...)" : " (USB off)") : !alive ? " (no agent)" : usb_ok_now ? "" : "  BT");
   } else {
     // USB first, otherwise the selected BLE host ("BT" when connected, grey "(BT ...)" while waiting for it)
     live = usb_ok_now || bt_ready;
@@ -1363,6 +1417,8 @@ static void menu_tap_cb(lv_event_t *e) {
   menu_close(true);
 }
 
+static char volt_note[12] = "";               // battery voltage text (filled by bat_poll, shown under the mode list)
+
 static void menu_open() {
   if (menu) return;
   menu = lv_obj_create(lv_screen_active());
@@ -1397,7 +1453,14 @@ static void menu_open() {
   lv_obj_t *h = lv_label_create(menu);
   lv_obj_set_style_text_color(h, lv_color_hex(0x3a3a3a), 0);
   lv_label_set_text(h, "turn / swipe  -  tap");
-  lv_obj_align(h, LV_ALIGN_CENTER, 0, 142);
+  lv_obj_align(h, LV_ALIGN_CENTER, 0, 134);
+
+  // Version and voltage live here (the main screen is small - it shows only the battery symbol).
+  // The round screen is ~150 px wide this low, so the run time (batt_note) stays in the boot log
+  lv_obj_t *v = lv_label_create(menu);
+  lv_obj_set_style_text_color(v, lv_color_hex(0x3a3a3a), 0);
+  lv_label_set_text_fmt(v, "v" FW_VERSION "  %s", volt_note);
+  lv_obj_align(v, LV_ALIGN_CENTER, 0, 154);
 
   menu_sel = cur_mode;
   menu_render();
@@ -1873,33 +1936,84 @@ static void batlog_boot() {
   if (m) snprintf(batt_note, sizeof batt_note, "  bat %luh%02lum", (unsigned long)(m / 60), (unsigned long)(m % 60));
 }
 
-// Info line = two lines: version (+ Wi-Fi) / voltage + last battery run (the round screen is only ~220 px wide down there)
-static char net_note[40] = "";
-static char volt_note[12] = "";
-static void info_refresh() {
-  if (!info) return;
-  lv_label_set_text_fmt(info, FW_VERSION "%s%s\n%s%s", net_note[0] ? "  " : "", net_note, volt_note, batt_note);
-}
-
-// Battery voltage: every 10 s, 16 samples, smoothed. "USB" on USB power (the reading is then not the battery)
-static void bat_poll(bool force) {
-  static uint32_t last = 0;
-  static int32_t ema = -1;
-  if (!force && last && millis() - last < 10000) return;   // first call reads at once
-  last = millis();
+// Discharge curve log: NVS "bcurve" ring buffer, one voltage point every 30 min (on the sleep timer wake and
+// while awake). After one full charge -> flat run, dump it with serial 'v' and tune the BAT_MV table.
+// t = RTC seconds (restarts at 0 if power is fully lost), flags bit0 = awake (under load), bit1 = USB / PC power
+struct BatPt { uint32_t t; uint16_t mv; uint8_t flags; uint8_t _pad; };
+#define BAT_CURVE_N 144                           // 30 min x 144 = 3 days
+static int32_t bat_read_mv() {
   uint32_t sum = 0;
   for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(BAT_ADC);
-  int32_t mv = (int32_t)(sum / 16) * 2;
+  return (int32_t)(sum / 16) * 2;
+}
+static void bat_curve_log(int32_t mv, uint8_t flags) {
+  static BatPt buf[BAT_CURVE_N];
+  size_t got = prefs.getBytes("bcurve", buf, sizeof buf);
+  if (got != sizeof buf) memset(buf, 0, sizeof buf);
+  uint32_t i = prefs.getUInt("bc_i", 0) % BAT_CURVE_N;
+  buf[i] = {(uint32_t)rtc_s(), (uint16_t)mv, flags, 0};
+  prefs.putBytes("bcurve", buf, sizeof buf);
+  prefs.putUInt("bc_i", i + 1);
+}
+static void bat_curve_dump() {
+  static BatPt buf[BAT_CURVE_N];
+  if (prefs.getBytes("bcurve", buf, sizeof buf) != sizeof buf) { DLog.println("[bcurve] empty"); return; }
+  uint32_t n = prefs.getUInt("bc_i", 0);
+  uint32_t start = n > BAT_CURVE_N ? n - BAT_CURVE_N : 0;
+  DLog.println("[bcurve] seq,t_s,mv,awake,usb");
+  for (uint32_t k = start; k < n; k++) {
+    const BatPt &p = buf[k % BAT_CURVE_N];
+    DLog.printf("%lu,%lu,%u,%u,%u\n", (unsigned long)k, (unsigned long)p.t, (unsigned)p.mv, (unsigned)(p.flags & 1), (unsigned)((p.flags >> 1) & 1));
+  }
+  DLog.println("[bcurve] end");
+}
+
+// Bottom of the main screen = one battery symbol (version and voltage are under the mode list)
+static const char *bat_icon = "";
+static bool bat_low = false;                     // battery side, 1 bar or less
+static void info_refresh() {
+  if (!bat_lbl) return;
+  lv_label_set_text(bat_lbl, bat_icon);
+  lv_obj_set_style_text_color(bat_lbl, lv_color_hex(bat_low ? BAT_LOW_COL : 0x3a3a3a), 0);   // 1 bar or less = red
+}
+
+// Battery voltage: every 10 s, 16 samples, smoothed. "USB" on USB power (the reading is then not the battery).
+// Symbol: PC holds USB or voltage >= 4.3 V = charging symbol (a low battery reads below 4.3 V even while charging).
+// On battery: 5 steps that only go down while awake (screen on / off load would make it bounce)
+static void bat_poll(bool force) {
+  static uint32_t last = 0, last_curve = 0;
+  static int32_t ema = -1;
+  static int level = 99;                          // battery bars (0-4), 99 = none yet
+  if (!force && last && millis() - last < 10000) return;   // first call reads at once
+  last = millis();
+  int32_t mv = bat_read_mv();
   if (ema < 0 || abs(mv - ema) > 150) ema = mv;   // first reading, or USB plugged / unplugged: jump
   else ema = (ema * 3 + mv) / 4;
-  bt_battery(ema, ema >= BAT_USB_MV);
+  bool charging = usb_ok_now || ema >= BAT_USB_MV;
+  bt_battery(ema, charging);
+  if (charging) last_curve = millis();            // not logged while charging (keeps the ring for the discharge)
+  else if (millis() - last_curve >= (uint32_t)BATLOG_WAKE_MIN * 60000UL && millis() > 60000) {   // skip the first minute (not smoothed yet)
+    last_curve = millis();
+    bat_curve_log(ema, 1);
+  }
+  const char *icon;
+  if (charging) { icon = LV_SYMBOL_CHARGE; level = 99; bat_low = false; }
+  else {
+    int p = bat_pct(ema);
+    int lv = p >= 80 ? 4 : p >= 55 ? 3 : p >= 30 ? 2 : p >= 10 ? 1 : 0;
+    if (lv < level) level = lv;
+    static const char *const ICONS[] = {LV_SYMBOL_BATTERY_EMPTY, LV_SYMBOL_BATTERY_1, LV_SYMBOL_BATTERY_2, LV_SYMBOL_BATTERY_3, LV_SYMBOL_BATTERY_FULL};
+    icon = ICONS[level];
+    bat_low = level <= 1;
+  }
   char buf[sizeof volt_note];
   if (ema >= BAT_USB_MV) snprintf(buf, sizeof buf, "USB");
   else snprintf(buf, sizeof buf, "%ld.%02ldV", (long)(ema / 1000), (long)((ema % 1000) / 10));
-  if (strcmp(buf, volt_note)) {
+  if (strcmp(buf, volt_note) || icon != bat_icon) {
     strcpy(volt_note, buf);
+    bat_icon = icon;
     info_refresh();
-    DLog.printf("[batt] %ld mV -> %s\n", (long)mv, volt_note);
+    DLog.printf("[batt] %ld mV -> %s (%d%%, %s)\n", (long)mv, volt_note, bat_pct(ema), charging ? "charge" : "battery");
   }
 }
 
@@ -1921,6 +2035,7 @@ static void sleep_arm_and_go() {
 static void sleep_timer_wake_path() {
   prefs.begin("knob", false);
   batlog_touch();
+  bat_curve_log(bat_read_mv(), 0);               // asleep = voltage with almost no load
   prefs.end();
   sleep_arm_and_go();
 }
@@ -2012,6 +2127,7 @@ static void power_loop() {
     int c = Serial.read();
     if (c == 'z') force = true;
     else if (c == 's') shot_take();
+    else if (c == 'v') bat_curve_dump();        // discharge curve log as CSV
     else if (c == 'b') { if (!bt_up) bt_inited = false; bt_init(); }   // retry if it failed
     else if (c == 'l') DLog.dump(false);
     else if (c == 'L') DLog.dump(true);
@@ -2127,11 +2243,11 @@ static void ui_build() {
   lv_obj_center(fi);
   lv_obj_add_flag(forget_btn, LV_OBJ_FLAG_HIDDEN);
 
-  // Version (+ Wi-Fi) / battery voltage + last battery run time
-  info = lv_label_create(scr);
-  lv_obj_set_style_text_color(info, lv_color_hex(0x3a3a3a), 0);
-  lv_obj_set_style_text_align(info, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(info, LV_ALIGN_CENTER, 0, 140);
+  // Bottom = one battery symbol (the screen is small: version and voltage are under the mode list)
+  bat_lbl = lv_label_create(scr);
+  lv_obj_set_style_text_color(bat_lbl, lv_color_hex(0x3a3a3a), 0);
+  lv_obj_align(bat_lbl, LV_ALIGN_CENTER, 0, 140);
+  lv_label_set_text(bat_lbl, "");
   info_refresh();
 
   // Timer remaining time (timer mode only) - large digit font (digits and ':' only)
@@ -2236,8 +2352,6 @@ void setup() {
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   // Task stack in PSRAM (internal RAM is tight with BLE). This task never writes flash (NVS) - move it back to internal RAM if it ever does
   xTaskCreatePinnedToCoreWithCaps(http_task, "http", 6144, NULL, 1, NULL, 0, MALLOC_CAP_SPIRAM);   // outgoing HTTP only, nothing listens
-  snprintf(net_note, sizeof net_note, "Wi-Fi ...");
-  info_refresh();
 #endif
 }
 
@@ -2291,7 +2405,7 @@ void loop() {
       bt_turn(dir);                            // one slot at a time (even for a burst)
       ring_flash(dir);
     } else if (kind == MODE_AGENT) {
-      bool ok = agent_send(AGENT_EV_TURN, (int8_t)(dir * n));   // USB only
+      bool ok = agent_send(AGENT_EV_TURN, (int8_t)(dir * n));   // USB, or BLE when USB is not up
       ring_flash(dir);
       haptic_fx(HAP_AGENT);
       DLog.printf("[agent] ev turn %+d seq %u %s\n", dir * n, agent_seq, ok ? "sent" : "no usb");
@@ -2410,7 +2524,7 @@ void loop() {
   }
 
 #if KNOB_WIFI
-  // HTTP result -> mode label; Wi-Fi state -> info line (once a second)
+  // HTTP result -> mode label; Wi-Fi state -> log (once a second)
   static uint32_t seen_http = 0;
   if (http_seq != seen_http) { seen_http = http_seq; apply_mode(); }
   static uint32_t last_wifi = 0;
@@ -2421,14 +2535,9 @@ void loop() {
     if (st != last_st) {
       last_st = st;
       apply_mode();
-      if (st == WL_CONNECTED) {
-        snprintf(net_note, sizeof net_note, "%s", WiFi.localIP().toString().c_str());
-        DLog.printf("[wifi] %s rssi %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
-      } else {
-        snprintf(net_note, sizeof net_note, "Wi-Fi %s", WiFi.getMode() == WIFI_OFF ? "off" : "...");
-        DLog.printf("[wifi] status %d\n", (int)st);
-      }
-      info_refresh();
+      // Wi-Fi state is in the log only (the screen bottom now shows the battery symbol)
+      if (st == WL_CONNECTED) DLog.printf("[wifi] %s rssi %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+      else DLog.printf("[wifi] status %d\n", (int)st);
     }
   }
 #endif
@@ -2444,6 +2553,9 @@ void loop() {
     bool got_any = false;
     while ((int)AgentHID.read(junk, sizeof junk) > 0) got_any = true;
     if (got_any) agent_seen_t = millis();
+    static uint32_t bt_out_seen = 0;            // Out over BLE means the same
+    uint32_t bo = bt_agent_out_n;
+    if (bo != bt_out_seen) { bt_out_seen = bo; agent_seen_t = millis(); }
     static bool was_alive = false;
     bool alive = agent_alive();
     if (alive != was_alive) {
@@ -2465,7 +2577,7 @@ void loop() {
     DLog.printf("[usb] %s\n", usb_ok ? "mounted" : "not mounted");
   }
 
-  bat_poll(false);                             // battery voltage (every 10 s, second info line)
+  bat_poll(false);                             // battery voltage and symbol (every 10 s)
 
   // idle face after FACE_IDLE_MS; a touch only wakes the screen
   if (face_wake_req) { face_wake_req = false; face_show(false); last_input = millis(); }

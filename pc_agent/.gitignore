@@ -16,3 +16,4 @@ agent.log.old
 
 # local backups
 *.bak
+_bak_*/

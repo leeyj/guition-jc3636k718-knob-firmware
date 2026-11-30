@@ -86,19 +86,20 @@ PC 화면의 원형 단축키 메뉴가 있고, 가만히 두면 고양이가 �
 | **Timer** | 분 맞추기 (0~60) | 시작 / 멈춤 | LED 링 = 남은 시간, 끝나면 진동 |
 | **Toy** | 딸깍 소리 (방향마다 두 가지) | 멈춤 | 휙 돌리고 손 떼면 = 팽이. 아무것도 안 보냄 |
 | **BT** | 블루투스 칸 3개 보기 | 연결 / 묶기 | 휴지통 = 지우기 |
-| **Radial** | [PC agent](pc_agent/README.ko.md) 로 사건 | 사건 | 쓸기 = 단축키 세트 바꾸기. USB 만 |
+| **Radial** | [PC agent](pc_agent/README.ko.md) 로 사건 | 사건 | 쓸기 = 단축키 세트 바꾸기. USB·블루투스 |
 
 - 화면 길게 누르기 → 모드 목록 (돌리거나 쓸어서 고르고, 아무 데나 탭하면 확정). 마지막 모드를 기억합니다.
 - 손가락이 닿는 순간 가벼운 진동. 음량·스크롤 페이지에서는 돌린 뒤 1초 안의 탭을 버립니다 (스크롤하다 축이 바뀌지 않게).
 - 하단 LED 링은 평소 모드 색으로 어둡게, 돌릴 때 밝아집니다.
 - 5분 동안 조작이 없으면 고양이가 나옵니다 (깜빡이고 가끔 옆을 봄). 첫 터치·돌리기는 화면만 깨웁니다.
-- 아래 정보 줄: 버전, 배터리 전압 (USB 면 `USB`), 마지막 배터리 사용 시간 (`bat 5h12m`).
+- 화면 아래: 배터리 기호 (충전 중, 또는 5칸 — 1칸 이하면 빨강). 버전·배터리 전압 (USB 면 `USB`) 은 모드 목록 아래에 있습니다.
+  마지막 배터리 사용 시간 (`bat 5h12m`) 은 부팅 로그에 있습니다.
 - **배터리일 때** (PC 가 USB 를 안 잡을 때): 30초 뒤 어둡게, 3분 뒤 깊은 잠, 노브·터치로 깨어남.
 - 칸 크기·가속·진동 효과·색·시간 같은 숫자는 전부 `knob/modes.h` 에 있습니다.
 
 ### 블루투스 (BLE HID)
 
-USB 가 안 꽂혀 있으면 PC volume·Scroll·Media 는 고른 칸의 기기로 블루투스로 갑니다
+USB 가 안 꽂혀 있으면 PC volume·Scroll·Media·Radial 은 고른 칸의 기기로 블루투스로 갑니다
 (`Main PC`, `Laptop`, `Etc` — 이름은 `knob/modes.h` 에서 바꿈).
 
 1. **BT** 모드 → 빈 칸으로 돌림 → 탭. 60초 묶기 창이 열립니다.
@@ -109,6 +110,10 @@ USB 가 안 꽂혀 있으면 PC volume·Scroll·Media 는 고른 칸의 기기�
 상대 기기 블루투스 목록의 배터리 % 는 전압으로 어림한 값입니다 (보드에 잔량 칩 없음).
 확인한 곳: Windows 11. 다른 기기는 이슈로 알려 주세요.
 
+> **1.2.0~1.2.3 에서 올리고 Radial 을 블루투스로 쓰려면?** 1.2.4 는 블루투스 HID 서술자에 보고서를 하나 더하는데,
+> Windows 는 묶을 때 받은 옛 서술자를 기억합니다. Windows 블루투스 설정에서 **Desk Knob** 을 제거하고,
+> 다이얼에서 그 칸을 지운 뒤 (BT 모드 → 휴지통) 다시 묶으세요. 음량·Scroll·Media 는 이렇게 안 해도 그대로 됩니다.
+
 ### Radial + PC agent (Windows)
 
 [`pc_agent/`](pc_agent/README.ko.md) 가 PC 화면에 원형 단축키 메뉴를 그립니다 (선택 기능; 지금은 실행·빌드에 Python 이 필요하고 미리 빌드한 exe 는 없습니다). **Radial** 모드에서 다이얼은
@@ -118,7 +123,8 @@ agent 가 꺼져 있으면 이름줄이 회색 (`Radial (no agent)`) 입니다.
 <img src="docs/screens/agent-in-use.png" width="640" alt="PowerPoint 위에 뜬 원형 메뉴: 다이얼을 돌려 고른 도형 정렬 명령을 고름">
 
 칸마다 보낼 키는 agent 설정 화면에서 정합니다 (세트, 아이콘·이름·키, 미리 보기).
-설정 화면은 지금 한국어만 있고, 영어는 다음 버전에 추가합니다.
+agent 와 설정 화면은 영어·한국어로 나옵니다 (Windows 표시 언어를 따름. 다른 언어는 `lang/` 에 JSON 파일을 넣으면 됨 —
+[pc_agent/README.ko.md](pc_agent/README.ko.md) 참고).
 
 <img src="docs/screens/agent-settings.png" width="760" alt="설정 화면: 세트, 칸마다 아이콘·이름·키, 미리 보기">
 
@@ -153,6 +159,7 @@ Home Assistant [웹훅 트리거](https://www.home-assistant.io/docs/automation/
 | `u` | USB 가 빠진 척 (로그를 보면서 블루투스 경로 시험) |
 | `b` / `h` | BLE 바로 켜기 / BLE 보고서 손잡이 보기 |
 | `s` | 화면 캡처: `python tools/screenshot.py --port COMx -o shot.png` 가 지금 화면을 PNG 로 저장 (`pip install pyserial pillow` 필요) |
+| `v` | 배터리 방전 기록 CSV (배터리일 때 30분마다 한 점, 최근 3일) — 배터리 % 곡선을 맞추는 데 씀 |
 
 버그를 알려 주실 때 `l` 출력을 붙여 주세요 (화면이 이상하면 캡처도).
 
@@ -244,6 +251,9 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 
 ## 바뀐 것
 
+- **1.2.4** — Radial 블루투스 지원 (USB 와 같은 63바이트 벤더 보고서; **한 번 다시 묶어야 함**, 위 블루투스 절 참고).
+  화면 아래 배터리 기호 (5칸), 버전·전압은 모드 목록 아래로, 배터리 % 를 직선 대신 전압 곡선으로, 방전 기록 (`v`).
+  PC agent 0.2.0: 영어·한국어 화면, 언어 파일, 블루투스.
 - **1.2.1** — 시리얼 명령 `s` + `tools/screenshot.py` (USB 로 화면 캡처), README 에 화면 그림.
 - **1.2.0** — 저장소 이름 바꿈 (Waveshare 노브가 아니라 Guition JC3636K718). 블루투스 LE HID (칸 3개),
   Toy·BT·Radial 모드, PC agent 0.1.0 (`pc_agent/`), Scroll → Media 페이지 (쓸기), accel / fine 버튼,

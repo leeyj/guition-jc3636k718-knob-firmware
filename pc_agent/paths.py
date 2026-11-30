@@ -1,6 +1,6 @@
 """Where files live, as a script or as a PyInstaller exe.
 
-RES_DIR  = read-only files shipped with the program (editor/, agent.ico, config.json.sample)
+RES_DIR  = read-only files shipped with the program (editor/, lang/, agent.ico, config*.json.sample)
 DATA_DIR = files the user keeps (config.json, usage_log.csv, agent.log):
            the exe's folder if writable, else %LOCALAPPDATA%\\desk_agent
 """
@@ -47,10 +47,16 @@ def data(name):
 
 
 def ensure_config():
-    """First run of the exe: start from the shipped example config."""
+    """First run: start from the shipped example config, in the Windows display language if there is
+    one (config.<code>.json.sample, e.g. config.ko.json.sample), else English (config.json.sample)."""
     if not os.path.exists(CONFIG_PATH):
+        import i18n  # here, not at the top: i18n imports this module
+        code = i18n.resolve(i18n.AUTO)
+        sample = res(f"config.{code}.json.sample")
+        if code == i18n.DEFAULT or not os.path.exists(sample):
+            sample = res("config.json.sample")
         os.makedirs(DATA_DIR, exist_ok=True)
-        shutil.copyfile(res("config.json.sample"), CONFIG_PATH)
+        shutil.copyfile(sample, CONFIG_PATH)
 
 
 def settings_command():

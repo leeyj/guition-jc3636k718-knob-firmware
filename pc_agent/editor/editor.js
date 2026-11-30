@@ -27,15 +27,45 @@ const glyph = (code) => {
   return Number.isFinite(n) ? String.fromCodePoint(n) : "";
 };
 
-const FAV = [
-  ["E7A7", "실행 취소"], ["E7A6", "다시 실행"], ["E8C8", "복사"], ["E77F", "붙여넣기"], ["E8C6", "자르기"],
-  ["E74E", "저장"], ["E722", "카메라"], ["E721", "찾기"], ["E8DD", "굵게"], ["E8D2", "글꼴"],
-  ["E710", "더하기"], ["E738", "빼기"], ["E74D", "삭제"], ["E71C", "필터"], ["E790", "팔레트"],
-  ["E713", "설정"], ["E720", "마이크"], ["E74F", "음소거"], ["E768", "재생"], ["E72B", "뒤로"],
-  ["E72A", "앞으로"], ["E8A7", "새 창"], ["E7C3", "페이지"], ["E8A5", "문서"], ["E70F", "편집"],
-  ["E77B", "사람"], ["E715", "메일"], ["E787", "달력"], ["E8B3", "전체 선택"], ["E8E4", "왼쪽 정렬"],
-  ["E8E3", "가운데 정렬"], ["E8E2", "오른쪽 정렬"], ["E70E", "위"], ["E70D", "아래"], ["E8A9", "간격"],
-];
+// common icons; their names are "fav.<code>" in the language file
+const FAV = ["E7A7", "E7A6", "E8C8", "E77F", "E8C6", "E74E", "E722", "E721", "E8DD", "E8D2",
+  "E710", "E738", "E74D", "E71C", "E790", "E713", "E720", "E74F", "E768", "E72B",
+  "E72A", "E8A7", "E7C3", "E8A5", "E70F", "E77B", "E715", "E787", "E8B3", "E8E4",
+  "E8E3", "E8E2", "E70E", "E70D", "E8A9"];
+
+// ---------- text (lang/<code>.json via the host) ----------
+let S = {};                // key -> text for the current language
+let langInfo = { lang: "en", languages: [], windows_lang: "" };
+// {word} filled from vals; a missing key shows the key itself. Result goes to textContent / attributes only.
+function T(key, vals) {
+  const text = Object.prototype.hasOwnProperty.call(S, key) ? S[key] : key;
+  if (!vals) return text;
+  return text.replace(/\{(\w+)\}/g, (m, w) => (Object.prototype.hasOwnProperty.call(vals, w) ? String(vals[w]) : m));
+}
+function applyStrings(r) {
+  S = r.strings || {};
+  langInfo = { lang: r.lang, languages: r.languages || [], windows_lang: r.windows_lang || "" };
+  document.documentElement.lang = r.lang || "en";
+  document.title = T("editor.title");
+  document.querySelectorAll("[data-i18n]").forEach((e) => (e.textContent = T(e.dataset.i18n)));
+  document.querySelectorAll("[data-i18n-title]").forEach((e) => (e.title = T(e.dataset.i18nTitle)));
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((e) => (e.placeholder = T(e.dataset.i18nPlaceholder)));
+}
+function renderLang() {
+  const sel = $("g-lang");
+  const cur = cfg.language || "auto";
+  const auto = T("editor.lang_auto") + (langInfo.windows_lang ? ` - ${langInfo.windows_lang}` : "");
+  const opts = [["auto", auto], ...langInfo.languages.map(([c, n]) => [c, `${n} (${c})`])];
+  if (!opts.some(([c]) => c === cur)) opts.push([cur, cur]); // set in config.json, no such file: English is used
+  sel.replaceChildren(...opts.map(([c, n]) => { const o = el("option", { value: c, text: n }); o.selected = c === cur; return o; }));
+  sel.onchange = async () => {
+    cfg.language = sel.value;
+    applyStrings(await api.strings(sel.value));
+    markDirty();
+    renderAll();
+    renderFav();
+  };
+}
 
 // ---------- status / dirty ----------
 function setStatus(text, kind = "") {
@@ -46,7 +76,7 @@ function setStatus(text, kind = "") {
 function markDirty() {
   if (!dirty) { dirty = true; api.set_dirty(true); }
   $("btn-save").disabled = false;
-  setStatus("저장 안 함");
+  setStatus(T("editor.unsaved"));
   validateSoon();
   previewSoon();
 }
@@ -57,7 +87,7 @@ function debounce(fn, ms) {
 const validateSoon = debounce(async () => {
   const err = await api.check(cfg);
   if (err) setStatus(err, "bad");
-  else if (dirty) setStatus("저장 안 함");
+  else if (dirty) setStatus(T("editor.unsaved"));
 }, 250);
 const previewSoon = debounce(renderPreview, 250);
 
@@ -117,12 +147,12 @@ function renderSets() {
   ol.replaceChildren();
   cfg.sets.forEach((st, i) => {
     const li = el("li", { class: i === curSet ? "cur" : "", onclick: () => { curSet = i; curSlot = 0; renderAll(); } },
-      el("span", { class: "name", text: st.name || "(이름 없음)" }),
-      i === 0 ? el("span", { class: "tag", text: "처음" }) : null,
+      el("span", { class: "name", text: st.name || T("editor.no_name") }),
+      i === 0 ? el("span", { class: "tag", text: T("editor.first") }) : null,
       el("span", { class: "count", text: String((st.slots || []).length) }),
-      el("button", { class: "icon-only", title: "위로", text: "▲", onclick: (e) => { e.stopPropagation(); moveSet(i, -1); } }),
-      el("button", { class: "icon-only", title: "아래로", text: "▼", onclick: (e) => { e.stopPropagation(); moveSet(i, 1); } }),
-      el("button", { class: "icon-only danger", title: "세트 삭제", text: "✕", onclick: (e) => { e.stopPropagation(); delSet(i); } }),
+      el("button", { class: "icon-only", title: T("editor.move_up"), text: "▲", onclick: (e) => { e.stopPropagation(); moveSet(i, -1); } }),
+      el("button", { class: "icon-only", title: T("editor.move_down"), text: "▼", onclick: (e) => { e.stopPropagation(); moveSet(i, 1); } }),
+      el("button", { class: "icon-only danger", title: T("editor.del_set"), text: "✕", onclick: (e) => { e.stopPropagation(); delSet(i); } }),
     );
     ol.append(li);
   });
@@ -135,15 +165,15 @@ function moveSet(i, d) {
   markDirty(); renderAll();
 }
 function delSet(i) {
-  if (cfg.sets.length <= 1) { setStatus("세트는 하나 이상 있어야 함", "bad"); return; }
-  if (!confirm(`'${cfg.sets[i].name}' 세트를 지울까요?`)) return;
+  if (cfg.sets.length <= 1) { setStatus(T("editor.need_set"), "bad"); return; }
+  if (!confirm(T("editor.ask_del_set", { name: cfg.sets[i].name }))) return;
   cfg.sets.splice(i, 1);
   curSet = Math.min(curSet, cfg.sets.length - 1);
   curSlot = 0;
   markDirty(); renderAll();
 }
 function addSet() {
-  cfg.sets.push({ name: "새 세트", slots: [{ label: "실행 취소", icon: "E7A7", keys: "ctrl+z" }] });
+  cfg.sets.push({ name: T("editor.new_set"), slots: [{ label: T("fav.E7A7"), icon: "E7A7", keys: "ctrl+z" }] });
   curSet = cfg.sets.length - 1; curSlot = 0;
   markDirty(); renderAll();
   $("s-name").select();
@@ -207,19 +237,19 @@ function renderSlots() {
 
     const li = el("li", { class: i === curSlot ? "sel" : "" },
       el("div", { class: "order" },
-        el("button", { class: "icon-only", title: "위로", text: "▲", onclick: () => moveSlot(i, -1) }),
-        el("button", { class: "icon-only", title: "아래로", text: "▼", onclick: () => moveSlot(i, 1) })),
-      el("button", { class: "glyph-btn", title: s.icon ? s.icon : "아이콘 고르기", text: glyph(s.icon) || "·",
+        el("button", { class: "icon-only", title: T("editor.move_up"), text: "▲", onclick: () => moveSlot(i, -1) }),
+        el("button", { class: "icon-only", title: T("editor.move_down"), text: "▼", onclick: () => moveSlot(i, 1) })),
+      el("button", { class: "glyph-btn", title: s.icon ? s.icon : T("editor.pick_icon"), text: glyph(s.icon) || "·",
         onclick: () => openIcons(s) }),
       label,
       el("div", { class: "keycell" },
         el("div", { class: "keyrow" }, keyIn,
-          el("button", { class: "rec", title: "눌러서 녹화, 끝 = 다시 누름", text: "녹화",
+          el("button", { class: "rec", title: T("editor.rec_slot_tip"), text: T("editor.rec"),
             onclick: (e) => toggleRec(e.currentTarget, keyIn, false) })),
         keyErr),
       num("hold_ms"),
       num("gap_ms"),
-      el("button", { class: "icon-only danger", title: "칸 삭제", text: "✕", onclick: () => delSlot(i) }),
+      el("button", { class: "icon-only danger", title: T("editor.del_slot"), text: "✕", onclick: () => delSlot(i) }),
     );
     li.addEventListener("focusin", () => selectSlot(i));
     li.addEventListener("click", () => selectSlot(i));
@@ -243,7 +273,7 @@ function moveSlot(i, d) {
 }
 function delSlot(i) {
   const sl = cfg.sets[curSet].slots;
-  if (sl.length <= 1) { setStatus("칸은 하나 이상 있어야 함", "bad"); return; }
+  if (sl.length <= 1) { setStatus(T("editor.need_slot"), "bad"); return; }
   sl.splice(i, 1);
   curSlot = Math.min(curSlot, sl.length - 1);
   markDirty(); renderSlots(); renderSets();
@@ -251,7 +281,7 @@ function delSlot(i) {
 function addSlot() {
   const sl = cfg.sets[curSet].slots;
   if (sl.length >= info.slots_max) return;
-  sl.push({ label: "새 칸", icon: "", keys: "" });
+  sl.push({ label: T("editor.new_slot"), icon: "", keys: "" });
   curSlot = sl.length - 1;
   markDirty(); renderSlots(); renderSets();
   const inputs = $("slots").lastElementChild.querySelectorAll("input");
@@ -277,13 +307,13 @@ let rec = null; // {btn, input, single, chords, lone}
 function toggleRec(btn, input, single) {
   if (rec) { const same = rec.btn === btn; stopRec(); if (same) return; }
   rec = { btn, input, single, chords: [], lone: null };
-  btn.classList.add("on"); btn.textContent = "끝";
-  input.value = ""; input.placeholder = single ? "단축키를 누르세요" : "키를 차례로 누르고 '끝'";
+  btn.classList.add("on"); btn.textContent = T("editor.rec_stop");
+  input.value = ""; input.placeholder = single ? T("editor.rec_press_hotkey") : T("editor.rec_press_keys");
 }
 function stopRec() {
   if (!rec) return;
   const r = rec; rec = null;
-  r.btn.classList.remove("on"); r.btn.textContent = "녹화"; r.input.placeholder = "";
+  r.btn.classList.remove("on"); r.btn.textContent = T("editor.rec"); r.input.placeholder = "";
   if (r.chords.length) {
     r.input.value = r.single ? r.chords[0] : r.chords.join(",");
     r.input.dispatchEvent(new Event("input"));
@@ -310,7 +340,7 @@ window.addEventListener("keydown", (e) => {
   }
   rec.lone = null;
   const name = keyName(e.code);
-  if (!name) { setStatus(`지원 안 하는 키: ${e.code}`, "bad"); return; }
+  if (!name) { setStatus(T("editor.unsupported_key", { code: e.code }), "bad"); return; }
   const chord = [...heldMods(e), name].join("+");
   rec.chords.push(chord);
   rec.input.value = rec.chords.join(",");
@@ -333,8 +363,11 @@ function glyphButton(code, name) {
     el("span", { class: "g", text: glyph(code) }),
     name ? el("span", { class: "n", text: name }) : el("span", { class: "c", text: code }));
 }
-function buildIcons() {
-  $("icon-fav").replaceChildren(...FAV.map(([c, n]) => glyphButton(c, n)));
+function renderFav() {
+  $("icon-fav").replaceChildren(...FAV.map((c) => glyphButton(c, T("fav." + c))));
+}
+function buildIcons() {  // once
+  renderFav();
   $("icon-all").replaceChildren(...info.glyphs.map((c) => glyphButton(c)));
   $("icon-count").textContent = `(${info.glyphs.length})`;
   $("icon-q").oninput = () => {
@@ -369,11 +402,12 @@ async function renderPreview() {
 
 // ---------- load / save ----------
 function renderAll() {
-  renderGlobal(); renderSets(); renderSetHead(); renderSlots(); previewSoon();
+  renderLang(); renderGlobal(); renderSets(); renderSetHead(); renderSlots(); previewSoon();
 }
 async function load() {
   const r = await api.get();
-  if (!r.ok) { setStatus("불러오기 실패: " + r.error, "bad"); return; }
+  if (r.strings) applyStrings(r);
+  if (!r.ok) { setStatus(T("editor.load_failed", { error: r.error }), "bad"); return; }
   cfg = r.cfg;
   info = { glyphs: r.glyphs, defaults: r.defaults, slots_max: r.slots_max, ms_max: r.ms_max };
   curSet = Math.min(curSet, cfg.sets.length - 1);
@@ -381,8 +415,9 @@ async function load() {
   dirty = false; api.set_dirty(false);
   $("btn-save").disabled = true;
   renderAll();
-  if (r.error) setStatus("지금 파일에 문제: " + r.error, "bad");
-  else setStatus("불러옴");
+  renderFav();
+  if (r.error) setStatus(T("editor.file_problem", { error: r.error }), "bad");
+  else setStatus(T("editor.loaded"));
   $("status").title = r.path;
 }
 async function save() {
@@ -393,13 +428,13 @@ async function save() {
   if (!r.ok) { setStatus(r.error, "bad"); return; }
   dirty = false;
   $("btn-save").disabled = true;
-  setStatus("저장함 — 실행 중인 agent 에 1초 안에 반영", "ok");
+  setStatus(T("editor.saved"), "ok");
 }
 
 window.addEventListener("pywebviewready", async () => {
   api = window.pywebview.api;
   $("btn-save").onclick = save;
-  $("btn-reload").onclick = () => { if (!dirty || confirm("고친 것을 버리고 다시 불러올까요?")) load(); };
+  $("btn-reload").onclick = () => { if (!dirty || confirm(T("editor.ask_revert"))) load(); };
   $("btn-add-set").onclick = addSet;
   $("btn-add-slot").onclick = addSlot;
   document.querySelector("[data-rec=hotkey]").onclick = (e) => toggleRec(e.currentTarget, $("g-hotkey"), true);

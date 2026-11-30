@@ -19,6 +19,7 @@ from ctypes import wintypes as W
 import actions
 import cfgcheck
 import draw
+import i18n
 import overlay
 import paths
 import tray
@@ -130,7 +131,8 @@ def ensure_single_instance():
     _instance_mutex = kernel32.CreateMutexW(None, False, r"Local\desk_agent")
     if C.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
         print("[t0] already running")
-        user32.MessageBoxW(None, "Desk agent 가 이미 실행 중입니다 (트레이 아이콘).", "Desk agent", 0x40)
+        i18n.use(i18n.from_config_file())
+        user32.MessageBoxW(None, i18n.t("app.already_running"), "Desk agent", 0x40)
         raise SystemExit(1)
 
 
@@ -187,9 +189,10 @@ class T0:
         return f"Desk agent - {self.set_name}"
 
     def tray_items(self):
-        return [(0, f"세트: {self.set_name}"), (0, f"메뉴 키: {self.hotkey}"), None,
-                (CMD_SETTINGS, "설정 열기"), (CMD_RELOAD, "설정 다시 읽기"), None,
-                (CMD_QUIT, "끝내기")]
+        t = i18n.t
+        return [(0, t("tray.set", name=self.set_name)), (0, t("tray.hotkey", key=self.hotkey)), None,
+                (CMD_SETTINGS, t("tray.settings")), (CMD_RELOAD, t("tray.reload")), None,
+                (CMD_QUIT, t("tray.quit"))]
 
     def tray_command(self, cmd):
         if cmd == CMD_SETTINGS:
@@ -203,6 +206,7 @@ class T0:
     # ---- config ----
     def _apply(self, st):
         self.cfg = st.cfg
+        i18n.use(st.language)
         self.hotkey, self.hk_mods, self.hk_vk = st.hotkey, st.hk_mods, st.hk_vk
         self.idle_s, self.base_px = st.idle_s, st.base_px
         cur = getattr(self, "set_name", None)  # keep the same set across a reload, found by name

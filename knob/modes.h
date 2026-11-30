@@ -22,7 +22,7 @@ enum ModeKind : uint8_t {
   MODE_TOY       = 4,   // fidget toy: slow = two click sounds (haptics), flick and let go = spinning top. Sends nothing
   MODE_BT        = 5,   // pick the Bluetooth (BLE) target: turn = browse slots, tap = use / pair, trash = forget
   MODE_MEDIA     = 6,   // not in the list: second page of Scroll (swipe left). Turn = next / previous track, tap = play/pause
-  MODE_AGENT     = 7,   // "Radial": turn / tap / swipe = vendor HID events for the PC agent (pc_agent/). USB only
+  MODE_AGENT     = 7,   // "Radial": turn / tap / swipe = vendor HID events for the PC agent (pc_agent/). USB or BLE
 };
 
 struct ModeDef {
@@ -188,5 +188,6 @@ static const char *const BT_SLOT_NAMES[BT_SLOTS] = {"Main PC", "Laptop", "Etc"};
 #define DIM_IDLE_MS         (30UL * 1000)        // idle -> dim the backlight
 #define SLEEP_IDLE_MS       (3UL * 60 * 1000)    // idle -> deep sleep (not while the timer runs or rings, or while pairing)
 #define BL_DIM_LEVEL        20                   // 0..255 (normal BL_LEVEL is 160)
+#define BAT_LOW_COL         0xFF5A4F             // battery symbol colour at 1 bar or less
 #define USB_GRACE_MS        5000                 // after boot, give the PC this long to enumerate us
 #define BATLOG_WAKE_MIN     30                   // while asleep, wake this often just to log "still alive" (battery run time)

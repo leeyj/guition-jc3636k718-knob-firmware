@@ -90,20 +90,21 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 | **Timer** | set minutes (0–60) | start / pause | LED ring shows remaining time; buzzes when done |
 | **Toy** | click sounds (two kinds, by direction) | stop | flick and let go = spinning top. Sends nothing |
 | **BT** | browse 3 Bluetooth slots | connect / pair | trash icon = forget |
-| **Radial** | events for the [PC agent](pc_agent/) | event | swipe = switch shortcut set. USB only |
+| **Radial** | events for the [PC agent](pc_agent/) | event | swipe = switch shortcut set. USB or Bluetooth |
 
 - Long-press the screen → mode list (turn or swipe, tap anywhere to pick). The last mode is remembered.
 - A light haptic tick when a finger lands; taps within 1 s of turning are ignored on the volume / scroll pages
   (no accidental axis switch while scrolling).
 - Bottom LED ring glows dimly in the mode colour and brightens while you turn.
 - After 5 minutes idle the cat appears (blinks, glances around). The first touch/turn only wakes the screen.
-- Info line at the bottom: version, battery voltage (or `USB`), last battery run time (`bat 5h12m`).
+- Bottom of the screen: a battery symbol (charging, or 5 steps; red at 1 step or less). Version and battery
+  voltage (or `USB`) are under the mode list. The last battery run time (`bat 5h12m`) is in the boot log.
 - **On battery** (PC not holding the USB link): dims after 30 s, deep sleep after 3 min, knob or touch wakes it.
 - Tuning numbers (detent size, acceleration, haptic effects, colours, timeouts) are all in `knob/modes.h`.
 
 ### Bluetooth (BLE HID)
 
-When USB is not connected, PC volume / Scroll / Media go over Bluetooth to the host in the selected slot
+When USB is not connected, PC volume / Scroll / Media / Radial go over Bluetooth to the host in the selected slot
 (`Main PC`, `Laptop`, `Etc` — rename them in `knob/modes.h`).
 
 1. **BT** mode → turn to an empty slot → tap. A 60 s pairing window opens.
@@ -114,6 +115,10 @@ Tap a paired slot to use it; only that host is accepted. With USB plugged in, in
 The battery % in the host's Bluetooth list is a rough guess from the voltage (no fuel gauge on the board).
 Tested: Windows 11. Other hosts: please report in an issue.
 
+> **Updating from 1.2.0 – 1.2.3 and want Radial over Bluetooth?** 1.2.4 adds a report to the Bluetooth HID
+> descriptor, and Windows keeps the old one it saved at pairing. Remove **Desk Knob** in Windows Bluetooth settings,
+> forget the slot on the knob (BT mode → trash), and pair again. Volume / Scroll / Media keep working without this.
+
 ### Radial + PC agent (Windows)
 
 [`pc_agent/`](pc_agent/) draws a round shortcut menu on the PC (optional; for now it needs Python to run or build — no prebuilt exe yet). In **Radial** mode the knob sends only
@@ -123,7 +128,8 @@ The knob name turns grey (`Radial (no agent)`) while the agent is not running. S
 <img src="docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint: one knob turn picks an align command for the selected shapes">
 
 Keys for each slot are set in the agent's settings window (sets, icon, name, keys, live preview).
-The window is Korean only for now; English will be added in the next version.
+The agent and its settings window are in English and Korean (follows the Windows display language; other
+languages = drop a JSON file into `lang/`, see [pc_agent/README.md](pc_agent/README.md)).
 
 <img src="docs/screens/agent-settings.png" width="760" alt="settings window: sets, slots with icon, name and keys, live preview">
 
@@ -160,6 +166,7 @@ Open the serial port (115200) and send one character:
 | `u` | pretend USB is unplugged (try the Bluetooth path while still seeing the log) |
 | `b` / `h` | start BLE now / show BLE report handles |
 | `s` | screenshot: `python tools/screenshot.py --port COMx -o shot.png` saves the current screen as a PNG (needs `pip install pyserial pillow`) |
+| `v` | battery discharge log as CSV (one point every 30 min on battery, last 3 days) — helps tune the battery % curve |
 
 Please attach `l` output (and a screenshot if the screen looks wrong) to bug reports.
 
@@ -253,6 +260,10 @@ Make it your own cat.
 
 ## Changes
 
+- **1.2.4** — Radial over Bluetooth (same 63-byte vendor report as USB; **re-pair once**, see Bluetooth above).
+  Battery symbol (5 steps) at the bottom of the screen; version and voltage moved under the mode list; battery %
+  from a voltage curve instead of a straight line; discharge log (`v`). PC agent 0.2.0: English / Korean UI,
+  language files, Bluetooth.
 - **1.2.1** — serial command `s` + `tools/screenshot.py` (screenshots over USB), screenshots in this README.
 - **1.2.0** — repo renamed (it is a Guition JC3636K718, not the Waveshare knob). Bluetooth LE HID (3 slots),
   Toy, BT and Radial modes, PC agent 0.1.0 (`pc_agent/`), Scroll → Media page (swipe), accel / fine button,

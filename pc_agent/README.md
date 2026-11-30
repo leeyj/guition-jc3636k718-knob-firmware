@@ -1,6 +1,6 @@
 # PC agent — radial menu for the knob (Windows)
 
-**Version 0.1.0** · [한국어](README.ko.md)
+**Version 0.2.0** · [한국어](README.ko.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">
 
@@ -10,18 +10,21 @@ Turn to choose, tap the knob screen to run, swipe sideways on the knob to switch
 same menu, the mouse wheel chooses, the hotkey again runs it.
 
 ```
-knob (Radial mode)  --USB vendor HID: turn / tap / swipe events-->  pc_agent  --keys from config.json-->  active app
+knob (Radial mode)  --vendor HID over USB or Bluetooth: turn / tap / swipe events-->  pc_agent  --keys from config.json-->  active app
 ```
 
 - The knob sends **events only**, never keys. Which keys are sent is decided by your `config.json` on the PC.
-- Radial works over **USB only** (not Bluetooth). The knob name turns grey, `Radial (no agent)`, while the agent is not running.
-- The screen text of the agent and the settings window is currently **Korean only**. English UI will be added in the next version.
+- Radial works over **USB or Bluetooth** (Bluetooth needs knob firmware 1.2.4). The knob name turns grey,
+  `Radial (no agent)`, while the agent is not running; `Radial  BT` = connected over Bluetooth.
+- **Already paired before 1.2.4?** Windows keeps the old Bluetooth descriptor: remove **Desk Knob** in Windows
+  Bluetooth settings, forget the slot on the knob (BT mode → trash), and pair again. Until then Radial works over USB only.
+- English and Korean UI (see [Language](#language)).
 
 ## Requirements
 
 - Windows 11 (Windows 10 not tested)
 - Python 3.12 (to run from source or to build the exe)
-- Knob firmware 1.2.0 or later (the `Radial` mode)
+- Knob firmware 1.2.0 or later (the `Radial` mode over USB), 1.2.4 or later for Bluetooth
 - Settings window: Microsoft Edge WebView2 runtime (preinstalled on Windows 11)
 
 ## Run from source
@@ -35,7 +38,8 @@ python config_editor.py   # settings window. Saving makes a running agent reload
 python hid_log.py         # print knob events only (sends no keys). --list = list the HID collections
 ```
 
-- First start: if there is no `config.json`, it is copied from `config.json.sample` (two example sets).
+- First start: if there is no `config.json`, it is copied from the sample for your Windows language
+  (`config.ko.json.sample` for Korean, otherwise `config.json.sample`; two example sets).
 - Tray icon: left click = settings, right click = menu (current set, hotkey, knob connected or not,
   open settings, reload settings, quit). Windows 11 hides new icons under `^` — drag it onto the taskbar.
 - Only one agent at a time (a second one shows "already running" and exits).
@@ -97,13 +101,31 @@ Edit with the settings window, or by hand (a running agent reloads within 1 s; o
   Full list: Microsoft Learn, "Segoe Fluent Icons font". The settings window has a picker (`editor/glyphs.json`).
 - Slots per set: up to 12, 4–8 look best.
 - Top level: `hotkey` (menu key), `idle_close_s` (auto close, seconds), `size_px` (diameter at 100 % scaling).
+- Top level `language`: `"auto"` (default) or a language file code, see below.
 - Preview without the agent: `python draw.py 2` → `preview.png` (2 = selected slot, from 0).
+
+## Language
+
+The tray, message boxes and settings window take their text from `lang/<code>.json` (`en.json`, `ko.json` shipped).
+
+- `"language": "auto"` follows the Windows display language; no matching file → English. Or set a code (`"en"`, `"ko"`).
+  The settings window has it under **General → Language**: the window switches at once, the agent after you save.
+- **Add a language:** copy `lang/en.json` to `lang/<code>.json` (e.g. `de.json`, `pt-BR.json`) **next to the exe**
+  (or in `pc_agent/lang/` when running from source), change `"name"` and the strings. No rebuild needed.
+  A file with the same code as a shipped one is laid on top of it, so it can fix just a few strings.
+- Missing keys fall back to English. Keep `{words}` in braces as they are — they are filled in by the program;
+  a string whose `{word}` does not match English falls back to English (noted once in `agent.log`).
+- Language files are treated as plain data: strings only, size-limited, shown as text (never HTML).
+- Not supported: right-to-left layout. The menu drawing uses the Malgun Gothic font, so letters outside
+  Korean / Latin may show as boxes.
+- Validation messages for `config.json` (unknown key names etc.) stay in English.
 
 ## What it does and does not do
 
 - Sends keys with `SendInput`, only the ones written in `config.json`, only when you run a slot.
-- Reads only vendor HID reports from the knob (VID `303A`, usage page `FF00`, report ID 6). Once a second it writes
-  an output report so the knob can show "agent alive"; the knob does not read its content.
+- Reads only vendor HID reports from the knob (VID `303A`, usage page `FF00`, report ID 6, 63 bytes; the same over
+  USB and Bluetooth). Once a second it writes an output report so the knob can show "agent alive"; the knob does not
+  read its content.
 - No network use. The exe is built without OpenSSL.
 - `usage_log.csv` (local only): time, open / run / cancel / timeout, slot label, the foreground app's exe name
   (no window titles). Delete it whenever you like; it is in `.gitignore`.
