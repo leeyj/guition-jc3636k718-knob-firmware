@@ -4,6 +4,8 @@
   mouse wheel while open                  = move selection (wheel is swallowed)
   same hotkey again                       = run selected slot
   Esc / idle_close_s without input        = close without running
+  adjust slot (cw/ccw instead of keys): running it enters adjust mode -- wheel down = cw keys,
+  wheel up = ccw keys, hotkey / Esc / close_s without input = close.
 
 Run:  python t0_mouse.py       (Ctrl+C in the console to quit)
 Log:  usage_log.csv  (time, event, slot label, foreground exe) -- for 'do I really use it'.
@@ -35,7 +37,7 @@ WH_MOUSE_LL = 14
 MOD_NOREPEAT = 0x4000
 VK_ESCAPE = 0x1B
 HK_MAIN, HK_ESC = 1, 2
-T_IDLE, T_FADE, T_SEND, T_WARM, T_CFG = 1, 2, 3, 4, 5
+T_IDLE, T_FADE, T_SEND, T_WARM, T_CFG, T_ADJ, T_FLASH = 1, 2, 3, 4, 5, 6, 7
 CMD_SETTINGS, CMD_RELOAD, CMD_QUIT = 10, 11, 19
 CFG_POLL_MS = 1000  # config.json changed (editor saved) -> reload when the menu is closed
 PM_REMOVE = 1
@@ -43,6 +45,9 @@ QS_ALLINPUT = 0x04FF
 WHEEL_DELTA = 120
 FADE_STEPS = (90, 170, 230, 255)
 SEND_WAIT_S = 1.5
+ADJ_STEP_MS = 20      # adjust mode: one key per tick, so a fast turn never blocks the window thread
+ADJ_MAX_PENDING = 8  # steps queued at most -- turning stops, the app stops soon after
+FLASH_MS = 160
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 HOOKPROC = C.WINFUNCTYPE(LRESULT, C.c_int, W.WPARAM, W.LPARAM)
@@ -174,6 +179,9 @@ class T0:
         self.warm_queue = []
         self.fade_i = 0
         self.pending = None  # (keys, timing, deadline) while waiting for modifiers release
+        self.adjust = None   # adjust slot while in adjust mode (menu stays open, steps send its keys)
+        self.adj_acc = 0     # steps not sent yet: + = cw, - = ccw
+        self.adj_flash = 0
         self.hook = None
         self._hook_proc = HOOKPROC(self._mouse_hook)
 
@@ -258,6 +266,17 @@ class T0:
             self.frames[key] = img
         return img
 
+    def show_frame(self, img):
+        self.ov.set_image(img, alpha=255 if self.fade_i >= len(FADE_STEPS) else FADE_STEPS[self.fade_i])
+
+    def adjust_frame(self):
+        key = ("adj", self.diameter, self.sel, self.adj_flash)
+        img = self.frames.get(key)
+        if img is None:
+            img = draw.render_adjust(self.set_name, self.adjust, self.diameter, self.adj_flash)
+            self.frames[key] = img
+        return img
+
     # ---- open / close ----
     def open_menu(self):
         pt, work, scale = overlay.cursor_monitor()
@@ -285,17 +304,24 @@ class T0:
         if not self.open:
             return
         self.open = False
+        if self.adjust is not None:
+            if self.adj_acc:
+                print(f"[t0] adjust closed with {self.adj_acc} steps unsent")
+            self.adjust, self.adj_acc, self.adj_flash = None, 0, 0
         if self.hook:
             user32.UnhookWindowsHookEx(self.hook)
             self.hook = None
         user32.UnregisterHotKey(self.ov.hwnd, HK_ESC)
-        for t in (T_IDLE, T_FADE, T_WARM):
+        for t in (T_IDLE, T_FADE, T_WARM, T_ADJ, T_FLASH):
             user32.KillTimer(self.ov.hwnd, t)
         self.ov.hide()
         log_event(event, label)
 
     def run_selected(self):
         slot = self.slots[self.sel]
+        if "cw" in slot:
+            self.enter_adjust(slot)
+            return
         self.close_menu("run", slot["label"])
         # user is still holding the hotkey modifiers; wait until released,
         # otherwise the app would get e.g. Ctrl+Alt+Z instead of Ctrl+Z
@@ -317,6 +343,47 @@ class T0:
         except OSError as e:
             print("[t0] send failed:", e)
 
+    # ---- adjust mode ----
+    def enter_adjust(self, slot):
+        self.adjust, self.adj_acc, self.adj_flash = slot, 0, 0
+        self.last_input = time.monotonic()
+        self.show_frame(self.adjust_frame())
+        log_event("adjust", slot["label"])
+
+    def adjust_step(self, delta):
+        """delta > 0 = clockwise = cw keys. Sent from a timer, one step per tick."""
+        if self.adjust is None or not delta:
+            return
+        if self.adj_acc * delta < 0:  # direction changed: drop the steps still queued the other way
+            self.adj_acc = 0
+        self.adj_acc = max(-ADJ_MAX_PENDING, min(ADJ_MAX_PENDING, self.adj_acc + delta))
+        self.last_input = time.monotonic()
+        flash = 1 if delta > 0 else -1
+        if flash != self.adj_flash:
+            self.adj_flash = flash
+            self.show_frame(self.adjust_frame())
+        user32.SetTimer(self.ov.hwnd, T_FLASH, FLASH_MS, None)  # restarts while turning
+        self._adj_tick()
+        if self.adj_acc:
+            user32.SetTimer(self.ov.hwnd, T_ADJ, ADJ_STEP_MS, None)
+
+    def _adj_tick(self):
+        if self.adjust is None or not self.adj_acc:
+            user32.KillTimer(self.ov.hwnd, T_ADJ)
+            return
+        if actions.modifiers_held():  # hotkey path: user may still hold e.g. Alt -> wait, keep the steps
+            return
+        sign = 1 if self.adj_acc > 0 else -1
+        self.adj_acc -= sign
+        hold_s, gap_s = self.adjust["timing"]
+        try:
+            actions.send(self.adjust["cw" if sign > 0 else "ccw"], hold_s, gap_s)
+        except OSError as e:
+            print("[t0] send failed:", e)
+            self.adj_acc = 0
+        if not self.adj_acc:
+            user32.KillTimer(self.ov.hwnd, T_ADJ)
+
     # ---- input ----
     def _mouse_hook(self, code, wp, lp):
         try:
@@ -335,17 +402,21 @@ class T0:
         if not steps:
             return
         self.wheel_acc -= steps * WHEEL_DELTA
+        if self.adjust is not None:
+            self.adjust_step(-steps)  # wheel down = clockwise = cw
+            return
         # wheel down (negative) = clockwise = next slot
         self.sel = (self.sel - steps) % len(self.slots)
         self.last_input = time.monotonic()
-        self.ov.set_image(self.frame(self.sel), alpha=255 if self.fade_i >= len(FADE_STEPS) else
-                          FADE_STEPS[self.fade_i])
+        self.show_frame(self.frame(self.sel))
 
     def _on_message(self, hwnd, msg, wp, lp):
         if msg == WM_HOTKEY:
             actions.mask_alt_menu()
             if wp == HK_MAIN:
-                if self.open:
+                if self.adjust is not None:
+                    self.close_menu("done", self.adjust["label"])
+                elif self.open:
                     self.run_selected()
                 elif self.pending is None:
                     self.open_menu()
@@ -365,11 +436,19 @@ class T0:
                 else:
                     self.ov.present(FADE_STEPS[self.fade_i])
             elif wp == T_IDLE:
-                if self.open and time.monotonic() - self.last_input > self.idle_s:
-                    self.close_menu("timeout")
+                limit = self.adjust["close_s"] if self.adjust is not None else self.idle_s
+                if self.open and time.monotonic() - self.last_input > limit:
+                    self.close_menu("timeout", self.adjust["label"] if self.adjust is not None else "")
             elif wp == T_SEND:
                 if self.pending:
                     self._try_send()
+            elif wp == T_ADJ:
+                self._adj_tick()
+            elif wp == T_FLASH:
+                user32.KillTimer(hwnd, T_FLASH)
+                if self.adjust is not None and self.adj_flash:
+                    self.adj_flash = 0
+                    self.show_frame(self.adjust_frame())
             elif wp == T_CFG:
                 self._check_reload()
             elif wp == T_WARM:

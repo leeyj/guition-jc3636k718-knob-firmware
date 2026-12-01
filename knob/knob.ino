@@ -42,7 +42,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.2.4"
+#define FW_VERSION "1.2.9"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -1730,6 +1730,16 @@ static void page_switch(bool second) {
   DLog.printf("[mode] page %s\n", scroll_media ? "Media" : "Scroll");
 }
 
+// Vertical swipe: Radial only, sent to the agent as an event - the agent decides what it means (back / close).
+// Other modes: nothing
+static void agent_vswipe(int8_t up) {
+  if (MODES[cur_mode].kind != MODE_AGENT || menu || bt_ov) return;
+  bool ok = agent_send(AGENT_EV_SWIPE_V, up);
+  ring_flash(0);
+  haptic_fx(HAP_PAGE, true);
+  DLog.printf("[agent] ev vswipe %+d seq %u %s\n", up, agent_seq, ok ? "sent" : "no usb");
+}
+
 static void scr_gesture_cb(lv_event_t *e) {
   // A swipe is never a tap: without this LVGL still sends SHORT_CLICKED on release, and the new page's
   // tap action would fire right after the page switch
@@ -1737,6 +1747,49 @@ static void scr_gesture_cb(lv_event_t *e) {
   lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_active());
   if (d == LV_DIR_LEFT) page_switch(true);
   else if (d == LV_DIR_RIGHT) page_switch(false);
+  else if (d == LV_DIR_TOP) agent_vswipe(1);
+  else if (d == LV_DIR_BOTTOM) agent_vswipe(-1);
+}
+
+// ---------- Double tap: Scroll (first page) <-> Radial ----------
+// Found by kind, not by list position, so the list order does not matter
+static int mode_index(ModeKind k) {
+  for (int i = 0; i < N_MODES; i++) if (MODES[i].kind == k) return i;
+  return -1;
+}
+static void mode_jump(ModeKind to) {
+  int i = mode_index(to);
+  if (i < 0 || i == cur_mode) return;
+  const char *from = MODES[cur_mode].name;
+  cur_mode = i;
+  save_mode();
+  apply_mode();
+  ring_flash(0);
+  haptic_fx(HAP_MODE_JUMP, true);
+  DLog.printf("[mode] double tap %s -> %s\n", from, MODES[cur_mode].name);
+}
+static uint32_t dtap_t = 0;                    // first tap (release) time, 0 = none
+static int dtap_mode = -1;                     // list index at the first tap - a mode change in between is not a double tap
+static lv_timer_t *dtap_timer = NULL;          // Scroll: the single tap waiting to happen
+// True on the second tap (and forgets it). Otherwise remembers this tap as a first tap.
+// Turning the knob between the two taps cancels the double tap
+static bool dtap_second() {
+  uint32_t now = millis();
+  bool second = dtap_t && dtap_mode == cur_mode && now - dtap_t < DOUBLE_TAP_MS && last_knob_t < dtap_t;
+  dtap_t = second ? 0 : (now | 1);
+  dtap_mode = cur_mode;
+  return second;
+}
+static void scroll_axis_toggle() {
+  scroll_h = !scroll_h;
+  save_mode();
+  apply_mode();
+  DLog.printf("[mode] scroll axis %s\n", scroll_h ? "H" : "V");
+  ring_flash(0);
+}
+static void dtap_timeout_cb(lv_timer_t *t) {
+  dtap_timer = NULL;                           // repeat count 1 -> LVGL deletes it
+  if (cur_kind() == MODE_SCROLL && dtap_mode == cur_mode) scroll_axis_toggle();   // dropped if mode / page changed meanwhile
 }
 
 // Screen tap (SHORT_CLICKED - not sent after a long press). The haptic tick comes from touch_read_cb on landing
@@ -1754,7 +1807,11 @@ static void tap_cb(lv_event_t *e) {
     return;                                     // no flash - stopping is the cue
   } else if (kind == MODE_BT) {
     bt_tap();
-  } else if (kind == MODE_AGENT) {
+  } else if (kind == MODE_AGENT) {             // "turn to choose, then tap", so no tap_during_knob here
+    if (dtap_second()) {                       // double tap = go to Scroll. The second tap is not sent to the agent
+      mode_jump(MODE_SCROLL);
+      return;
+    }
     bool ok = agent_send(AGENT_EV_TAP, 0);
     DLog.printf("[agent] ev tap seq %u %s\n", agent_seq, ok ? "sent" : "no usb");
   } else if (kind == MODE_PC_VOLUME || kind == MODE_MEDIA) {
@@ -1766,11 +1823,16 @@ static void tap_cb(lv_event_t *e) {
     http_tap_req = true;                     // sent by http_task
     portEXIT_CRITICAL(&http_mux);
 #endif
-  } else {
-    scroll_h = !scroll_h;
-    save_mode();
-    apply_mode();
-    DLog.printf("[mode] scroll axis %s\n", scroll_h ? "H" : "V");
+  } else {                                     // Scroll first page: single tap = axis switch (after DOUBLE_TAP_MS), double = Radial
+    if (dtap_second()) {
+      if (dtap_timer) { lv_timer_delete(dtap_timer); dtap_timer = NULL; }
+      mode_jump(MODE_AGENT);
+      return;
+    }
+    if (dtap_timer) lv_timer_delete(dtap_timer);
+    dtap_timer = lv_timer_create(dtap_timeout_cb, DOUBLE_TAP_MS, NULL);
+    lv_timer_set_repeat_count(dtap_timer, 1);
+    return;                                    // the flash comes when the axis actually switches
   }
   ring_flash(0);
 }

@@ -113,7 +113,7 @@ function renderGlobal() {
   $("g-hotkey").value = cfg.hotkey || "";
   $("g-hotkey").oninput = () => { cfg.hotkey = $("g-hotkey").value.trim(); checkHotkey(); markDirty(); };
   $("g-idle").value = cfg.idle_close_s ?? 3;
-  $("g-idle").oninput = () => { cfg.idle_close_s = Number($("g-idle").value); markDirty(); };
+  $("g-idle").oninput = () => { cfg.idle_close_s = Number($("g-idle").value); markDirty(); renderInherit(); };
   $("g-size").value = cfg.size_px ?? 300;
   $("g-size").oninput = () => { cfg.size_px = Number($("g-size").value); markDirty(); };
   const kt = () => (cfg.key_timing ||= {});
@@ -202,6 +202,7 @@ function renderInherit() {
   const st = cfg.sets[curSet], s = setTiming(st);
   document.querySelectorAll("#slots input[data-k=hold_ms]").forEach((i) => (i.placeholder = String(s.hold_ms)));
   document.querySelectorAll("#slots input[data-k=gap_ms]").forEach((i) => (i.placeholder = String(s.gap_ms)));
+  document.querySelectorAll("#slots input[data-k=close_s]").forEach((i) => (i.placeholder = String(cfg.idle_close_s ?? 3)));
 }
 
 function renderSlots() {
@@ -209,16 +210,44 @@ function renderSlots() {
   const ol = $("slots");
   ol.replaceChildren();
   st.slots.forEach((s, i) => {
-    const keyIn = el("input", { class: "mono", spellcheck: "false" });
-    keyIn.value = s.keys || "";
-    const keyErr = el("small", { class: "err" });
-    const checkKeys = debounce(async () => {
-      const err = await api.check_keys(keyIn.value);
-      keyErr.textContent = err;
-      keyIn.classList.toggle("bad", !!err);
-    }, 200);
-    keyIn.oninput = () => { s.keys = keyIn.value.trim(); checkKeys(); markDirty(); };
-    checkKeys();
+    // one key field: input + record button + error line; writes s[k]
+    const keyField = (k, tag) => {
+      const input = el("input", { class: "mono", spellcheck: "false" });
+      input.value = s[k] || "";
+      const err = el("small", { class: "err" });
+      const check = debounce(async () => {
+        const e = await api.check_keys(input.value);
+        err.textContent = e;
+        input.classList.toggle("bad", !!e);
+      }, 200);
+      input.oninput = () => { s[k] = input.value.trim(); check(); markDirty(); };
+      check();
+      return [el("div", { class: "keyrow" },
+        tag ? el("span", { class: "dir", title: T(tag + "_tip"), text: T(tag) }) : null, input,
+        el("button", { class: "rec", title: T("editor.rec_slot_tip"), text: T("editor.rec"),
+          onclick: (e) => toggleRec(e.currentTarget, input, false) })), err];
+    };
+    const adjust = isAdjust(s);
+    const kind = el("select", { class: "kind", title: T("editor.kind_tip") },
+      el("option", { value: "keys", text: T("editor.kind_keys") }),
+      el("option", { value: "adjust", text: T("editor.kind_adjust") }));
+    kind.value = adjust ? "adjust" : "keys";
+    kind.onchange = () => { setKind(s, kind.value === "adjust"); markDirty(); renderSlots(); };
+    const keyCell = el("div", { class: "keycell" }, kind);
+    if (adjust) {
+      keyCell.append(...keyField("cw", "editor.cw"), ...keyField("ccw", "editor.ccw"));
+      const cs = el("input", { type: "number", min: "0.5", max: "60", step: "0.5", "data-k": "close_s" });
+      cs.value = s.close_s !== undefined ? s.close_s : "";
+      cs.oninput = () => {
+        const v = cs.value.trim();
+        if (v === "") delete s.close_s; else s.close_s = Number(v);
+        markDirty();
+      };
+      keyCell.append(el("label", { class: "keyrow close-s", title: T("editor.close_s_tip") },
+        el("span", { text: T("editor.close_s") }), cs));
+    } else {
+      keyCell.append(...keyField("keys"));
+    }
 
     const label = el("input");
     label.value = s.label || "";
@@ -242,11 +271,7 @@ function renderSlots() {
       el("button", { class: "glyph-btn", title: s.icon ? s.icon : T("editor.pick_icon"), text: glyph(s.icon) || "·",
         onclick: () => openIcons(s) }),
       label,
-      el("div", { class: "keycell" },
-        el("div", { class: "keyrow" }, keyIn,
-          el("button", { class: "rec", title: T("editor.rec_slot_tip"), text: T("editor.rec"),
-            onclick: (e) => toggleRec(e.currentTarget, keyIn, false) })),
-        keyErr),
+      keyCell,
       num("hold_ms"),
       num("gap_ms"),
       el("button", { class: "icon-only danger", title: T("editor.del_slot"), text: "✕", onclick: () => delSlot(i) }),
@@ -257,6 +282,20 @@ function renderSlots() {
   });
   $("btn-add-slot").disabled = st.slots.length >= info.slots_max;
   renderInherit();
+}
+const isAdjust = (s) => "cw" in s || "ccw" in s;
+// shortcut <-> adjust; the old keys move to the first field of the other kind
+function setKind(s, adjust) {
+  if (adjust === isAdjust(s)) return;
+  if (adjust) {
+    const k = s.keys || "";
+    delete s.keys;
+    s.cw = k; s.ccw = "";
+  } else {
+    const k = s.cw || "";
+    delete s.cw; delete s.ccw; delete s.close_s;
+    s.keys = k;
+  }
 }
 function selectSlot(i) {
   if (curSlot === i) return;

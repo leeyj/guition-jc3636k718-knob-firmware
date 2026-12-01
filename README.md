@@ -87,14 +87,17 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 | Mode | Turn | Tap | Other |
 |---|---|---|---|
 | **PC volume** | volume up/down (1 key per detent) | play/pause | speaker icon = mute |
-| **Scroll** | mouse wheel, high-resolution + acceleration | vertical ↔ horizontal | bottom button = `accel` / `fine`. Swipe left → **Media** page |
+| **Scroll** | mouse wheel, high-resolution + acceleration | vertical ↔ horizontal (double tap → Radial) | bottom button = `accel` / `fine`. Swipe left → **Media** page |
 | *Media* (Scroll page 2) | next / previous track (one per detent) | play/pause | swipe right → back to Scroll |
 | **Timer** | set minutes (0–60) | start / pause | LED ring shows remaining time; buzzes when done |
 | **Toy** | click sounds (two kinds, by direction) | stop | flick and let go = spinning top. Sends nothing |
 | **BT** | browse 3 Bluetooth slots | connect / pair | trash icon = forget |
-| **Radial** | events for the [PC agent](pc_agent/) | event | swipe = switch shortcut set. USB or Bluetooth |
+| **Radial** | events for the [PC agent](pc_agent/) | event (double tap → Scroll) | swipe sideways = switch shortcut set, down = back, up = close. USB or Bluetooth |
 
 - Long-press the screen → mode list (turn or swipe, tap anywhere to pick). The last mode is remembered.
+- **Double tap** jumps straight between **Scroll** and **Radial** (wherever they are in the list). On Scroll a single
+  tap therefore switches the axis 0.4 s late; on Radial the first tap still goes to the agent at once.
+  The window is `DOUBLE_TAP_MS` in `knob/modes.h`.
 - A light haptic tick when a finger lands; taps within 1 s of turning are ignored on the volume / scroll pages
   (no accidental axis switch while scrolling).
 - Bottom LED ring glows dimly in the mode colour and brightens while you turn.
@@ -125,6 +128,8 @@ Tested: Windows 11. Other hosts: please report in an issue.
 
 [`pc_agent/`](pc_agent/) draws a round shortcut menu on the PC (optional; for now it needs Python to run or build — no prebuilt exe yet). In **Radial** mode the knob sends only
 turn / tap / swipe events (a vendor HID report); the agent decides which keys to send from its own `config.json`.
+A slot can also be an **adjust slot** (e.g. zoom): tap it, then every knob step sends its clockwise / counter-clockwise
+keys until you tap, swipe or leave it alone. Swipe down = one step back (adjust → menu → closed), swipe up = close.
 The knob name turns grey (`Radial (no agent)`) while the agent is not running. See [pc_agent/README.md](pc_agent/README.md).
 
 <img src="docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint: one knob turn picks an align command for the selected shapes">
@@ -272,6 +277,11 @@ Make it your own cat.
 
 ## Changes
 
+Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
+
+- **1.2.9** — double tap = Scroll ↔ Radial; vertical swipe on Radial is sent to the agent (down = back, up = close).
+  No re-pairing needed (same Bluetooth descriptor as 1.2.4). The mode list order is unchanged.
+  PC agent 0.3.0: adjust slots (`cw` / `ccw` / `close_s`), vertical swipe.
 - **1.2.4** — Radial over Bluetooth (same 63-byte vendor report as USB; **re-pair once**, see Bluetooth above).
   Battery symbol (5 steps) at the bottom of the screen; version and voltage moved under the mode list; battery %
   from a voltage curve instead of a straight line; discharge log (`v`). PC agent 0.2.0: English / Korean UI,

@@ -61,6 +61,56 @@ def pretty_keys(keys):
     return " , ".join(out)
 
 
+def slot_hint(s):
+    if "cw" in s or "ccw" in s:  # adjust slot
+        # left = counter-clockwise, right = clockwise (matches the chevrons in adjust mode).
+        # Malgun has no ↺ ↻ glyphs, plain arrows only.
+        return f"← {pretty_keys(s.get('ccw', ''))}   {pretty_keys(s.get('cw', ''))} →"
+    return pretty_keys(s.get("keys", ""))
+
+
+CHEV_L, CHEV_R = "E76B", "E76C"
+
+
+def render_adjust(set_name, slot, diameter, flash=0):
+    """Adjust mode: one slot, dial steps send its keys. flash = +1 / -1 lights the side just turned."""
+    S = diameter * SS
+    c = S / 2
+    R = c - 2 * SS
+    im = Image.new("RGB", (S, S), BG)
+    d = ImageDraw.Draw(im)
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).ellipse([c - R, c - R, c + R, c + R], fill=DISC_ALPHA)
+    rim_w = max(1, int(R * 0.035))
+    inset = rim_w / 2 + SS
+    box = [c - R + inset, c - R + inset, c + R - inset, c + R - inset]
+    # thin full ring = 'adjusting'; the half on the turned side lights up (right = clockwise)
+    d.arc(box, 0, 360, fill=BUBBLE, width=rim_w)
+    if flash:
+        start = -80 if flash > 0 else 100
+        d.arc(box, start, start + 160, fill=ACCENT, width=rim_w)
+
+    inner_w = R * 1.0
+    d.text((c, c - R * 0.40), set_name, font=_fit_text(d, set_name, TEXT_FONT, int(R * 0.075), inner_w),
+           anchor="mm", fill=SUB)
+    if ICON_FONT:
+        d.text((c, c - R * 0.14), _glyph(slot.get("icon")), font=_font(ICON_FONT, int(R * 0.24)),
+               anchor="mm", fill=ICON_SEL)
+        cf = _font(ICON_FONT, int(R * 0.13))
+        for side, code in ((-1, CHEV_L), (1, CHEV_R)):
+            d.text((c + side * R * 0.74, c), _glyph(code), font=cf, anchor="mm",
+                   fill=ICON_SEL if flash == side else ICON)
+    label = slot.get("label", "")
+    d.text((c, c + R * 0.12), label, font=_fit_text(d, label, TEXT_BOLD, int(R * 0.115), inner_w),
+           anchor="mm", fill=TEXT)
+    hint = slot_hint(slot)
+    d.text((c, c + R * 0.30), hint, font=_fit_text(d, hint, TEXT_FONT, int(R * 0.07), inner_w),
+           anchor="mm", fill=SUB)
+
+    im.putalpha(mask)
+    return im.resize((diameter, diameter), Image.LANCZOS)
+
+
 def render(set_name, slots, sel, diameter):
     S = diameter * SS
     c = S / 2
@@ -104,7 +154,7 @@ def render(set_name, slots, sel, diameter):
         label = s.get("label", "")
         d.text((c, c + R * 0.11), label, font=_fit_text(d, label, TEXT_BOLD, int(R * 0.105), inner_w),
                anchor="mm", fill=TEXT)
-        hint = pretty_keys(s.get("keys", ""))
+        hint = slot_hint(s)
         d.text((c, c + R * 0.27), hint, font=_fit_text(d, hint, TEXT_FONT, int(R * 0.07), inner_w),
                anchor="mm", fill=SUB)
 

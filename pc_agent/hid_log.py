@@ -16,7 +16,7 @@ VID = 0x303A
 USAGE_PAGE = 0xFF00
 REPORT_ID = 6
 PROTO_VER = 1
-KINDS = {1: "turn", 2: "tap"}
+KINDS = {1: "turn", 2: "tap", 3: "swipe", 4: "vswipe"}
 
 
 def knob_paths():
@@ -88,7 +88,7 @@ def run():
                         gap = f"  (missed {step - 1})"
                 last_seq = seq
                 name = KINDS.get(kind, f"kind{kind}")
-                extra = f" {delta:+d}" if kind == 1 else ""
+                extra = f" {delta:+d}" if kind in (1, 3, 4) else ""
                 print(f"{stamp} {name}{extra}  seq {seq}{gap}", flush=True)
         except OSError as e:
             print(f"[hid] lost ({e}) - reconnecting", flush=True)

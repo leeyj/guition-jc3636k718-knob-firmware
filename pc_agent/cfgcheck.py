@@ -15,6 +15,7 @@ CONFIG_PATH = paths.CONFIG_PATH
 
 KEY_MS_MAX = 1000     # sending blocks the window thread; keep it short
 SLOTS_MAX = 12
+IDLE_MIN, IDLE_MAX = 0.5, 60  # idle_close_s and an adjust slot's close_s
 DEFAULT_HOLD_MS, DEFAULT_GAP_MS = 0, 30
 _HEX4 = re.compile(r"^[0-9A-Fa-f]{4}$")
 
@@ -32,7 +33,10 @@ class Settings:
         self.hk_mods, self.hk_vk = hk
         self.idle_s = idle_s
         self.base_px = base_px
-        self.sets = sets              # [(name, slots)]; slots = dicts: label, icon, keys, timing=(hold_s, gap_s)
+        # [(name, slots)]; slot = dict: label, icon, timing=(hold_s, gap_s), and either
+        #   keys                    (shortcut: tap runs it once), or
+        #   cw, ccw, close_s        (adjust: tap enters adjust mode, each dial step sends cw / ccw)
+        self.sets = sets
 
 
 def load(path=None):
@@ -63,6 +67,18 @@ def _obj(v, where):
     return v
 
 
+def _keys(s, key, where):
+    v = s.get(key)
+    if not isinstance(v, str):
+        raise ConfigError(f"{where}: {key} is empty")
+    try:
+        if not actions.parse(v):
+            raise ValueError(f"{key} is empty")
+    except ValueError as e:
+        raise ConfigError(f"{where}: {key}: {e}")
+    return v
+
+
 def check(cfg):
     _obj(cfg, "config")
     hotkey = cfg.get("hotkey", "ctrl+alt+q")
@@ -75,7 +91,7 @@ def check(cfg):
     language = cfg.get("language", i18n.AUTO)
     if not isinstance(language, str) or not (language == i18n.AUTO or i18n.CODE_RE.match(language)):
         raise ConfigError(f"language: 'auto' or a code like 'en', 'ko', 'pt-BR', got {language!r}")
-    idle_s = float(_num(cfg, "idle_close_s", 3, 0.5, 60, "config"))
+    idle_s = float(_num(cfg, "idle_close_s", 3, IDLE_MIN, IDLE_MAX, "config"))
     base_px = int(_num(cfg, "size_px", 300, 150, 800, "config"))
     top = _timing(_obj(cfg.get("key_timing", {}), "key_timing"), (DEFAULT_HOLD_MS, DEFAULT_GAP_MS), "key_timing")
 
@@ -104,16 +120,16 @@ def check(cfg):
             icon = s.get("icon", "")
             if icon and not (isinstance(icon, str) and _HEX4.match(icon)):
                 raise ConfigError(f"{sw}: icon must be 4 hex digits, got {icon!r}")
-            keys = s.get("keys")
-            if not isinstance(keys, str):
-                raise ConfigError(f"{sw}: keys is empty")
-            try:
-                if not actions.parse(keys):
-                    raise ValueError("keys is empty")
-            except ValueError as e:
-                raise ConfigError(f"{sw} ({label}): {e}")
+            adjust = "cw" in s or "ccw" in s
+            if adjust and "keys" in s:
+                raise ConfigError(f"{sw} ({label}): use either keys (shortcut) or cw + ccw (adjust), not both")
             hold, gap = _timing(s, base, sw)
-            out.append({"label": label, "icon": icon, "keys": keys, "timing": (hold / 1000.0, gap / 1000.0)})
+            slot = {"label": label, "icon": icon, "timing": (hold / 1000.0, gap / 1000.0)}
+            for k in (("cw", "ccw") if adjust else ("keys",)):
+                slot[k] = _keys(s, k, f"{sw} ({label})")
+            if adjust:
+                slot["close_s"] = float(_num(s, "close_s", idle_s, IDLE_MIN, IDLE_MAX, sw))
+            out.append(slot)
         out_sets.append((name, out))
     return Settings(cfg, hotkey, hk, idle_s, base_px, out_sets, language)
 

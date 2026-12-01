@@ -114,6 +114,11 @@ select option { background: var(--field); color: var(--text); }
 }
 .glyph-btn .code { display: none; }
 .keycell .keyrow input { flex: 1; }
+.keycell { display: flex; flex-direction: column; gap: 4px; }
+.keycell select.kind { align-self: flex-start; }
+.keycell .dir { width: 22px; text-align: center; color: var(--sub); }
+.keycell .close-s { color: var(--sub); font-size: 12px; align-items: center; gap: 6px; }
+.keycell .close-s input { flex: 0 0 70px; }
 
 .preview { display: flex; flex-direction: column; }
 .disc {

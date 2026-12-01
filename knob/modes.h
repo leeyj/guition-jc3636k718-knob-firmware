@@ -87,6 +87,11 @@ static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 // Only for taps on the volume / scroll / media pages and their buttons - list, Timer, Toy, BT and Radial
 // are "turn to choose, then tap", so they are not held back
 #define TAP_AFTER_KNOB_MS   1000
+// Double tap = jump straight between Scroll (first page) and Radial. Two taps (on release) within this time.
+// On Scroll a single tap (axis switch) waits this long first; on Radial the first tap goes to the agent at once
+// (harmless while its menu is closed). Raise it if double taps feel rushed, lower it if the Scroll tap feels slow
+#define DOUBLE_TAP_MS       400
+#define HAP_MODE_JUMP       1           // double-tap mode jump = Strong Click (same feel as a page switch)
 // Media page: one detent = one track; detents within this time after a skip are dropped (no double skips)
 #define MEDIA_SKIP_LOCK_MS  400
 
@@ -118,6 +123,7 @@ static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 #define AGENT_EV_TURN       1           // delta = +/- detents (max 10 at once, clockwise = +)
 #define AGENT_EV_TAP        2           // delta = 0
 #define AGENT_EV_SWIPE      3           // delta = +1 finger moved left (next set), -1 right (previous set). The agent picks the set
+#define AGENT_EV_SWIPE_V    4           // vertical swipe: delta = +1 finger moved up, -1 down. Meaning is the agent's (down = one step back, up = close all)
 // "Agent alive": the PC agent sends an output report every second. Nothing for this long -> grey "Radial (no agent)".
 // The knob never looks at the content - it only notes that something arrived (screen colour only, no input is made from it)
 #define AGENT_ALIVE_MS      3000

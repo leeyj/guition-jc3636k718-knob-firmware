@@ -1,0 +1,163 @@
+# Changelog
+
+Firmware (`knob/`) and PC agent (`pc_agent/`) versions, newest first. Prebuilt binaries are on the
+[Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases) page for tagged versions.
+Each version has a short Korean summary (한국어 요약) at the end.
+
+Firmware numbers skip some values (1.2.2, 1.2.3, 1.2.5–1.2.8): those were development builds on my own knob
+and were never published. Their changes are included in the next published version.
+
+---
+
+## 1.2.9 — 2026-12-01 · PC agent 0.3.0
+
+### Firmware
+- **Double tap = Scroll ↔ Radial.** Double tap on Scroll (first page) jumps to Radial and back. The modes are
+  found by kind, not by list position, so this works wherever they are in the list.
+  - On Scroll a single tap (vertical ↔ horizontal) now waits `DOUBLE_TAP_MS` (400 ms) before switching.
+  - On Radial the first tap still goes to the agent at once (harmless while its menu is closed); the second tap
+    is not sent.
+  - Turning the knob between the two taps cancels the double tap.
+- **Vertical swipe on Radial** is sent to the PC agent as a new event (`AGENT_EV_SWIPE_V = 4`, +1 up / −1 down).
+  The knob does not decide what it means; the agent does. Other modes ignore vertical swipes.
+- The mode list order and the saved-mode NVS key are unchanged.
+
+### PC agent 0.3.0
+- **Adjust slots** — a slot can have `cw` + `ccw` (and optional `close_s`) instead of `keys`. Tap it and the
+  menu stays open: every knob step sends the clockwise / counter-clockwise keys (e.g. zoom in / out). Tap, swipe
+  sideways, `Esc`, the hotkey or `close_s` seconds without input end it. Fast turns queue at most 8 steps (sent
+  20 ms apart); turning the other way drops the queued steps. With the hotkey path, the mouse wheel adjusts.
+- Settings window: each slot has a **Shortcut / Adjust** choice, ↻ / ↺ key fields and a close time.
+- **Vertical swipe** (firmware 1.2.9): down = one step back (adjust mode → menu with the same slot selected,
+  menu → closed), up = close all.
+- `hid_log.py` names `swipe` and `vswipe` events.
+- Usage log: new events `adjust`, `done`, `back`, `close`.
+
+### Compatibility
+- **No re-pairing needed** — the Bluetooth HID descriptor is the same as 1.2.4.
+- Old agent + new firmware: vertical swipes are ignored. New agent + old firmware: no vertical swipes are sent;
+  everything else works.
+
+**한국어 요약:** 더블탭 = Scroll ↔ Radial (Scroll 한 번 탭은 0.4초 늦게 축 바꿈). Radial 에서 세로 쓸기를 agent 로
+보냄. PC agent 0.3.0: 조절 칸 (`cw`/`ccw`/`close_s` — 탭한 뒤 돌리는 칸마다 키), 세로 쓸기 (아래 = 한 단계 뒤로,
+위 = 다 닫기). 다시 묶을 필요 없음, 모드 목록 순서 그대로.
+
+---
+
+## Docs — 2026-12-01 (no version change)
+- README: Wi-Fi / HTTP mode — what was tested (plain `http://` on a local server, by IP), `https://` has no
+  certificate check yet, Wi-Fi password / URL / auth header end up in the binary and flash (do not share your build).
+- Social preview banner (`docs/banner/`, with source HTML) and a banner at the top of the README.
+
+---
+
+## [1.2.4](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/tag/v1.2.4) — 2026-12-01 · PC agent 0.2.0
+
+### Firmware
+- **Radial over Bluetooth** — the same 63-byte vendor report as USB (input / output / feature, report ID 6).
+  The knob name shows `Radial  BT` when connected over Bluetooth.
+- **Battery symbol** at the bottom of the screen (charging, or 5 steps; red at 1 step or less).
+- Version and battery voltage (or `USB`) moved under the mode list.
+- Battery % from a voltage curve instead of a straight line; discharge log over serial (`v`).
+- Optional Wi-Fi build: IP / Wi-Fi status no longer drawn on screen (log only).
+
+### PC agent 0.2.0
+- **English and Korean UI** from JSON language files (`lang/en.json`, `lang/ko.json`). `"language": "auto"`
+  follows the Windows display language; add a language by dropping `lang/<code>.json` next to the exe.
+  Missing keys fall back to English.
+- First start copies a sample config in your Windows language (`config.ko.json.sample` / `config.json.sample`).
+- Works with Radial over Bluetooth (firmware 1.2.4) as well as USB; messages say "USB or Bluetooth".
+
+### Upgrade note
+- **Already paired over Bluetooth with 1.2.0 – 1.2.3?** To use Radial over Bluetooth, remove **Desk Knob** in
+  Windows Bluetooth settings, forget the slot on the knob (BT mode → trash) and pair again. Windows keeps the old
+  descriptor from pairing. Volume / Scroll / Media keep working without this.
+
+**한국어 요약:** Radial 블루투스 지원, 화면 아래 배터리 기호 (5칸), 버전·전압은 모드 목록 아래로, 배터리 % 전압 곡선,
+방전 기록 (`v`). PC agent 0.2.0: 영어·한국어 화면, 언어 파일. **1.2.0~1.2.3 에서 블루투스로 묶었다면 Radial BT 를
+쓰려면 다시 묶기** (Windows 에서 Desk Knob 제거 → 다이얼에서 칸 지우기 → 다시 묶기).
+
+---
+
+## Docs — 2026-11-30 (no version change)
+- Step-by-step install guide for non-developers: [INSTALL.md](INSTALL.md) / [INSTALL.ko.md](INSTALL.ko.md),
+  with a photo of the download-mode button (in the small hole next to the USB-C port) and the power switch.
+- README: prebuilt releases, download mode, tested first flash over the stock firmware; PC agent screenshots
+  (in use over PowerPoint, settings window).
+- Issue templates ask for the download-mode `chip-id` output.
+
+---
+
+## [1.2.1](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/tag/v1.2.1) — 2026-11-30 · PC agent 0.1.0
+
+### Firmware
+- Serial command `s`: dumps the whole screen (RGB565, base64 + CRC32). `tools/screenshot.py` saves it as PNG.
+- README screenshots taken with it (`docs/screens/`).
+
+### PC agent
+- `draw.py` preview uses the sample config when there is no `config.json`.
+
+First prebuilt release (`knob-1.2.1-full.bin` for first install, `knob-1.2.1-app.bin` for updates).
+
+**한국어 요약:** 시리얼 명령 `s` + `tools/screenshot.py` (USB 로 화면 캡처), README 화면 그림. 첫 미리 빌드한 릴리즈.
+
+---
+
+## 1.2.0 — 2026-11-29 · PC agent 0.1.0
+
+### Repository
+- Renamed to `guition-jc3636k718-knob-firmware`: the board is a **Guition JC3636K718**, not the Waveshare
+  ESP32-S3-Knob-Touch-LCD-1.8 (different revision and pins). The old URL redirects.
+- README: pin table for both boards, board notes (single chip, no reset button — the power switch resets),
+  the USB-C flip / `chip-id` search for a second chip removed (no second chip on this board).
+- Ko-fi funding link.
+
+### Firmware
+- **Bluetooth LE HID** — 3 slots (`Main PC`, `Laptop`, `Etc`), numeric-comparison pairing, Consumer Control +
+  wheel only (no keyboard). Used when USB is not connected.
+- New modes: **Toy** (click sounds by direction, flick = spinning top; sends nothing), **BT** (choose / pair /
+  forget slots), **Radial** (vendor HID events for the PC agent).
+- Scroll → second page **Media** (swipe left): next / previous track, tap = play/pause.
+- Scroll bottom button `accel` / `fine`.
+- Haptic tick when a finger lands; taps within 1 s of turning are ignored on volume / scroll pages.
+- Mode list: a tap anywhere confirms the highlighted item.
+- Battery voltage (GPIO 6 ADC).
+- RAM log in PSRAM, dumped with serial `l` (logs survive being unplugged until power-off / deep sleep).
+- NVS stores the mode **kind** instead of the list index (1.1.0 settings carry over).
+- LVGL memory pool in PSRAM (`lvgl_config/lv_conf.h`) — Bluetooth needs the internal RAM.
+
+### PC agent 0.1.0 (new, `pc_agent/`)
+- Round shortcut menu on the PC: turn = choose, tap = run, swipe = switch set. Also works without the knob
+  (hotkey ``Alt+` `` + mouse wheel).
+- `config.json` with sets and slots (keys, icon, timing), settings window with live preview and key recording,
+  tray icon, usage log, `build_exe.bat` (folder or single-file exe, pinned versions).
+- The knob sends events only; keys come from the PC's `config.json`.
+
+**한국어 요약:** 저장소 이름 바꿈 (Guition JC3636K718). 블루투스 LE HID (칸 3개), Toy·BT·Radial 모드, Scroll →
+Media 페이지, accel/fine 버튼, 닿는 순간 진동, 돌린 직후 탭 무시, 배터리 전압, RAM 로그 (`l`). PC agent 0.1.0 첫 공개.
+
+---
+
+## Docs — 2026-11-28 (no version change)
+- README: prerequisites list, esptool-first flashing, first flash over the stock firmware marked as untested,
+  backup recommended.
+- Issue templates: board report (`hardware`) and bug.
+
+---
+
+## 1.1.0 — 2026-11-28
+
+- Optional **Wi-Fi + HTTP mode** (`KNOB_WIFI 1` in `knob.ino`, off by default; needs `secrets.h`).
+  Turn / tap send a JSON POST to your URL; the `"value"` in the reply is shown on screen. Outgoing requests only.
+
+**한국어 요약:** 선택 Wi-Fi + HTTP 모드 (`KNOB_WIFI 1`, 기본 꺼짐).
+
+---
+
+## 1.0.0 — 2026-11-28
+
+- First release: USB HID knob firmware — PC volume, Scroll (high-resolution wheel + acceleration), Timer,
+  mode list (long press), LED ring, haptic detents, deep sleep on battery, idle cat face.
+- Pin table verified on hardware, `tools/flash.ps1`, MIT license (third-party files keep their own licenses).
+
+**한국어 요약:** 첫 공개 — USB HID 다이얼 (PC 음량·스크롤·타이머·모드 목록·LED 링·진동·배터리 잠·고양이 얼굴).

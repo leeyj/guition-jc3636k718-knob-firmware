@@ -1,12 +1,13 @@
 # PC agent — radial menu for the knob (Windows)
 
-**Version 0.2.0** · [한국어](README.ko.md)
+**Version 0.3.0** · [한국어](README.ko.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">
 
 Turn the knob in **Radial** mode and a round menu of shortcuts opens on your PC screen.
 Turn to choose, tap the knob screen to run, swipe sideways on the knob to switch sets
-(e.g. "PowerPoint align" / "Excel"). It also works without the knob: a hotkey (``Alt+` ``) opens the
+(e.g. "PowerPoint align" / "Excel"). An **adjust slot** (e.g. zoom) stays open after the tap: every knob step
+sends its key, so you can zoom, resize or nudge without reopening the menu. It also works without the knob: a hotkey (``Alt+` ``) opens the
 same menu, the mouse wheel chooses, the hotkey again runs it.
 
 ```
@@ -24,7 +25,8 @@ knob (Radial mode)  --vendor HID over USB or Bluetooth: turn / tap / swipe event
 
 - Windows 11 (Windows 10 not tested)
 - Python 3.12 (to run from source or to build the exe)
-- Knob firmware 1.2.0 or later (the `Radial` mode over USB), 1.2.4 or later for Bluetooth
+- Knob firmware 1.2.0 or later (the `Radial` mode over USB), 1.2.4 or later for Bluetooth,
+  1.2.9 or later for vertical swipes (back / close). Older firmware just does not send them; everything else works
 - Settings window: Microsoft Edge WebView2 runtime (preinstalled on Windows 11)
 
 ## Run from source
@@ -51,12 +53,27 @@ python hid_log.py         # print knob events only (sends no keys). --list = lis
 |---|---|---|
 | knob turn | open | move selection (clockwise = next) |
 | knob tap | nothing | run the selected slot |
-| knob swipe | open with the next / previous set | switch set |
+| knob swipe sideways | open with the next / previous set | switch set |
+| knob swipe down | — | close (in adjust mode: back to the menu) |
+| knob swipe up | — | close |
 | ``Alt+` `` | open | run the selected slot (sent when you release the key) |
 | mouse wheel | — | move selection |
 | `Esc` / `idle_close_s` without input | — | close |
 
 On start the first set is used; the current set is not saved. Swipe: finger left = next set, right = previous (wraps).
+
+**Adjust mode** (running an adjust slot — the menu shows only that slot, with ‹ › on the sides):
+
+| Input | Adjust mode |
+|---|---|
+| knob turn | clockwise = `cw` keys, counter-clockwise = `ccw` keys, one step = one key press |
+| knob tap / swipe sideways | done (close) |
+| knob swipe down | back to the menu, same slot selected |
+| knob swipe up | close |
+| mouse wheel | down = `cw`, up = `ccw` |
+| ``Alt+` `` / `Esc` / `close_s` without input | close |
+
+Turning fast queues at most 8 steps (sent 20 ms apart); turning the other way drops the steps still queued.
 
 ## Build an exe (PCs without Python)
 
@@ -86,6 +103,16 @@ Edit with the settings window, or by hand (a running agent reloads within 1 s; o
 ```json
 {"label": "Screenshot", "icon": "E722", "keys": "win+shift+s"}
 ```
+
+An **adjust slot** has `cw` + `ccw` instead of `keys` (in the settings window: the slot's **Shortcut / Adjust** choice):
+
+```json
+{"label": "Zoom", "icon": "E8A3", "cw": "ctrl+=", "ccw": "ctrl+-", "close_s": 5}
+```
+
+- `cw` / `ccw` — keys for one clockwise / counter-clockwise step (same syntax as `keys`). A slot has either `keys` or both.
+- `close_s` — adjust mode closes after this many seconds without input (0.5..60). Leave it out = `idle_close_s`.
+- A set can mix shortcut and adjust slots.
 
 - `label` — shown in the middle. Long labels get a smaller font (keep it short).
 - `keys` — `+` = together, `,` = one after another. E.g. `ctrl+shift+l`, `alt,h,o,i` (Office ribbon keys)
@@ -127,7 +154,7 @@ The tray, message boxes and settings window take their text from `lang/<code>.js
   USB and Bluetooth). Once a second it writes an output report so the knob can show "agent alive"; the knob does not
   read its content.
 - No network use. The exe is built without OpenSSL.
-- `usage_log.csv` (local only): time, open / run / cancel / timeout, slot label, the foreground app's exe name
+- `usage_log.csv` (local only): time, event (open / run / adjust / done / back / close / timeout ...), slot label, the foreground app's exe name
   (no window titles). Delete it whenever you like; it is in `.gitignore`.
 - Keys do not reach apps running as administrator. The menu does not appear over the lock / UAC screen or
   exclusive full-screen games.
