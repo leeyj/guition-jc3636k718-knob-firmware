@@ -290,6 +290,10 @@ Make it your own cat.
 
 Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 
+- **1.2.11** — double tap Radial → Scroll no longer misses the second tap: a tap in Radial flashes only the LED ring
+  (the screen ring fade was redrawing right when the second tap came), and touch is read every 10 ms instead of 30,
+  so very short or very fast taps are seen. **Fix:** one knob detent could count as two (mode list: PC volume →
+  one click → Timer); the mode list now moves one item per step. No re-pairing, settings kept.
 - **PC agent 0.5.0** (2026-12-03, firmware unchanged) — **sets follow the app**: give a set `"apps": ["POWERPNT.EXE"]`
   and it is chosen when you click PowerPoint; `"*"` = common set for the rest. Knob **battery %** in the tray tooltip
   (Bluetooth) with a low-battery notification at 15 %. Source split into smaller files; behaviour otherwise unchanged.

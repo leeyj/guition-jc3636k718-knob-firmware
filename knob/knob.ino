@@ -42,7 +42,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.2.10"
+#define FW_VERSION "1.2.11"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -506,7 +506,9 @@ static void knob_timer_cb(void *) {
       int n = 0;
       if (low_ms[k] >= KNOB_RUN_LOW_MS) {
         if (last_ok[k] && now - last_ok[k] < KNOB_RUN_GAP_MS) n = 1;                // still turning
-        else if (pending[k] && now - pending[k] < KNOB_RUN_GAP_MS) n = 2;           // two short pulses = fast spin started
+        else if (pending[k] && now - pending[k] < KNOB_RUN_GAP_MS                    // two short pulses = fast spin started.
+                 && low_ms[k] < KNOB_MIN_LOW_MS) n = 2;                             // A long second pulse is one slow detent
+                                                                                    // after a brush / contact bounce -> 1 (was 2)
         else if (low_ms[k] >= KNOB_MIN_LOW_MS) n = 1;                               // one slow detent
         else pending[k] = now;                                                      // single brush = hold back
       }
@@ -1906,6 +1908,10 @@ static void tap_cb(lv_event_t *e) {
     }
     bool ok = agent_send(AGENT_EV_TAP, 0);
     DLog.printf("[agent] ev tap seq %u %s\n", agent_seq, ok ? "sent" : "no usb");
+    // LED only, no ring flash: the ring fade redraws the screen for 450 ms, right when the second tap of a double
+    // tap comes, and a short tap during the redraw was never seen (Radial -> Scroll failed about half the time)
+    led_flash();
+    return;
   } else if (kind == MODE_PC_VOLUME || kind == MODE_MEDIA) {
     bool ok = hid_send(CONSUMER_CONTROL_PLAY_PAUSE);
     DLog.printf("[hid] play/pause %s\n", ok ? "sent" : "no usb/bt");
@@ -2483,6 +2489,9 @@ void setup() {
   lv_indev_t *tp = lv_indev_create();
   lv_indev_set_type(tp, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(tp, touch_read_cb);
+  // Read touch every 10 ms (LVGL default 30). tp_read only sees the state at that moment, so a tap shorter than the
+  // period, or a lift between two fast taps shorter than it, was never seen. One read = 7 bytes I2C, ~0.3 ms.
+  lv_timer_set_period(lv_indev_get_read_timer(tp), 10);
   lv_indev_set_long_press_time(tp, MODE_LONG_PRESS_MS);
   ui_build();
   face_init();
@@ -2555,7 +2564,7 @@ void loop() {
     if (bt_ov) {
       bt_ov_cancel();                          // turning on the confirm screen = no / cancel
     } else if (menu) {
-      menu_move(dir * n);
+      menu_move(dir);                          // one item per step: a bounce read as 2 detents must not skip one
     } else if (kind == MODE_BT) {
       bt_turn(dir);                            // one slot at a time (even for a burst)
       ring_flash(dir);

@@ -9,7 +9,30 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
-## PC agent 0.5.0 — 2026-12-03 (firmware unchanged, 1.2.10)
+## 1.2.11 — 2026-12-03
+
+### Firmware
+- **Fix: double tap Radial → Scroll missed the second tap** about half the time. A tap in Radial started the
+  450 ms screen ring fade, which kept LVGL redrawing exactly when the second tap came; touch is polled (the read
+  sees only the state at that moment), so a short second tap fell between reads. A Radial tap now flashes only the
+  LED ring. Scroll → Radial was not affected (its first tap draws nothing).
+- **Touch is read every 10 ms** (LVGL default 30 ms). Taps shorter than the read period, or a lift between two fast
+  taps shorter than it, were never seen. Measured: many taps are held 20–35 ms. One read is 7 bytes over I2C (~0.3 ms).
+- **Fix: one knob detent could count as two** — in the mode list, PC volume → one click → Timer (Scroll skipped).
+  A brush or contact bounce just before the detent gave a short pulse (6–33 ms, held back), and the real detent
+  pulse that followed within 400 ms was taken as "two short pulses = fast spin started" = 2 steps. Now that rule
+  needs the second pulse to be short too; a long one (≥ 40 ms) is one slow detent. Measured slow detents: 54–348 ms.
+  The same double count could hit the first step in other modes (volume, scroll).
+- **The mode list moves one item per knob step**, so a bounce can never skip an item there.
+- Same Bluetooth descriptor and settings as 1.2.10 — update with `knob-1.2.11-app.bin`, no re-pairing.
+
+**한국어 요약:** Radial → Scroll 더블탭이 절반쯤 안 되던 것 고침 — Radial 탭의 화면 링 반짝임(450ms 다시 그리기)
+때문에 짧은 두 번째 탭이 터치 읽기 사이에 빠졌음 → Radial 탭은 LED 링만 반짝임. 터치 읽기 30 → 10ms 로 아주 짧은
+탭·빠른 투탭도 잡힘. 노브 한 칸이 두 칸으로 세어지던 것 고침 (모드 목록에서 PC volume → 한 칸 → Timer: 딸깍 직전 떨림·스침 펄스 + 진짜 펄스를 '빠른 돌림 시작' 으로 봤음 → 둘째 펄스가 길면 한 칸), 모드 목록은 한 번에 한 칸씩. 블루투스·설정 1.2.10 과 같음, app.bin 으로 업데이트 (다시 묶기 필요 없음).
+
+---
+
+## PC agent 0.5.0 — 2026-12-03 (works with 1.2.10 and 1.2.11)
 
 - **Set per app (auto switching).** A set can list the apps it is for: `"apps": ["POWERPNT.EXE"]`; `"apps": ["*"]` =
   the common set for every app no set lists. Clicking an app switches the knob's set. A set you picked by hand stays
