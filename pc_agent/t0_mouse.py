@@ -1,20 +1,24 @@
-"""T0: radial menu driven by mouse only (no dial).
+"""T0: radial menu window, hotkey and mouse wheel (the dial path is added by agent.py).
 
-  hotkey (config, default Ctrl+Alt+Q) = open menu
-  mouse wheel while open                  = move selection (wheel is swallowed)
-  same hotkey again                       = run selected slot
-  Esc / idle_close_s without input        = close without running
+  hotkey (config, e.g. Alt+`) = open the menu PINNED (12/01): it stays until the hotkey again.
+      A menu the dial opened (short-lived) becomes pinned on the hotkey.
+  pinned: no idle close, the real mouse wheel is NOT taken (no hook) -- the app scrolls as usual;
+      wheel over the circle = move selection; drag the circle with the left button (position kept
+      in state.json); the dial selects / runs, the menu stays after running.
+  short-lived menu (dial): wheel anywhere = move selection (swallowed), Esc / idle_close_s = close.
   adjust slot (cw/ccw instead of keys): running it enters adjust mode -- wheel down = cw keys,
-  wheel up = ccw keys, hotkey / Esc / close_s without input = close.
+  wheel up = ccw keys; close_s without input = close (short-lived menu only).
 
 Run:  python t0_mouse.py       (Ctrl+C in the console to quit)
 Log:  usage_log.csv  (time, event, slot label, foreground exe) -- for 'do I really use it'.
 """
 import csv
 import ctypes as C
+import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from ctypes import wintypes as W
 
@@ -28,11 +32,14 @@ import tray
 from overlay import LRESULT, user32, kernel32
 
 LOG_PATH = paths.data("usage_log.csv")
+STATE_PATH = paths.data("state.json")  # agent-owned (not config.json: the editor writes that)
 
 WM_HOTKEY = 0x0312
 WM_TIMER = 0x0113
 WM_APP_REDRAW = 0x8001
 WM_MOUSEWHEEL = 0x020A
+WM_SETCURSOR, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_CAPTURECHANGED = 0x20, 0x200, 0x201, 0x202, 0x215
+IDC_SIZEALL = 32646
 WH_MOUSE_LL = 14
 MOD_NOREPEAT = 0x4000
 VK_ESCAPE = 0x1B
@@ -48,6 +55,7 @@ SEND_WAIT_S = 1.5
 ADJ_STEP_MS = 20      # adjust mode: one key per tick, so a fast turn never blocks the window thread
 ADJ_MAX_PENDING = 8  # steps queued at most -- turning stops, the app stops soon after
 FLASH_MS = 160
+TIMING = os.environ.get("DESK_AGENT_TIMING") == "1"  # print dial step -> SendInput delays (debug)
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
 HOOKPROC = C.WINFUNCTYPE(LRESULT, C.c_int, W.WPARAM, W.LPARAM)
@@ -69,6 +77,8 @@ _sig(user32, "SetWindowsHookExW", [C.c_int, HOOKPROC, W.HINSTANCE, W.DWORD], W.H
 _sig(user32, "UnhookWindowsHookEx", [W.HHOOK], W.BOOL)
 _sig(user32, "CallNextHookEx", [W.HHOOK, C.c_int, W.WPARAM, W.LPARAM], LRESULT)
 _sig(user32, "PostMessageW", [W.HWND, W.UINT, W.WPARAM, W.LPARAM], W.BOOL)
+_sig(user32, "PostThreadMessageW", [W.DWORD, W.UINT, W.WPARAM, W.LPARAM], W.BOOL)
+_sig(user32, "GetMessageW", [C.POINTER(W.MSG), W.HWND, W.UINT, W.UINT], W.BOOL)
 _sig(user32, "SetTimer", [W.HWND, C.c_size_t, W.UINT, C.c_void_p], C.c_size_t)
 _sig(user32, "KillTimer", [W.HWND, C.c_size_t], W.BOOL)
 _sig(user32, "MsgWaitForMultipleObjects", [W.DWORD, C.c_void_p, W.BOOL, W.DWORD, W.DWORD], W.DWORD)
@@ -80,6 +90,68 @@ _sig(user32, "GetWindowThreadProcessId", [W.HWND, C.POINTER(W.DWORD)], W.DWORD)
 _sig(kernel32, "OpenProcess", [W.DWORD, W.BOOL, W.DWORD], W.HANDLE)
 _sig(kernel32, "QueryFullProcessImageNameW", [W.HANDLE, W.DWORD, W.LPWSTR, C.POINTER(W.DWORD)], W.BOOL)
 _sig(kernel32, "CloseHandle", [W.HANDLE], W.BOOL)
+_sig(kernel32, "GetCurrentThreadId", [], W.DWORD)
+_sig(user32, "SetCapture", [W.HWND], W.HWND)
+_sig(user32, "ReleaseCapture", [], W.BOOL)
+_sig(user32, "GetMessageExtraInfo", [], C.c_ssize_t)
+_sig(user32, "LoadCursorW", [W.HINSTANCE, C.c_void_p], W.HANDLE)
+_sig(user32, "SetCursor", [W.HANDLE], W.HANDLE)
+
+WM_HOOK_ON, WM_HOOK_OFF, WM_QUIT = 0x8010, 0x8011, 0x0012  # thread messages for HookThread
+PM_NOREMOVE = 0
+
+
+class HookThread:
+    """The mouse LL hook lives on its own thread with its own message loop.
+
+    Why: Windows calls an LL hook on the thread that installed it and waits for the answer.
+    If that were the window thread, our own SendInput of a mouse wheel (adjust slot
+    'ctrl+wheelup') would wait for the hook while the hook waits for the window thread ->
+    every injected wheel stalled until LowLevelHooksTimeout (~300 ms, measured 12/01), and
+    repeated timeouts make Windows drop the hook silently. Here the hook always answers.
+    on() / off() only post messages; install and removal happen on this thread.
+    """
+
+    def __init__(self, proc):
+        self._proc = proc  # HOOKPROC kept alive by the caller too
+        self._hook = None
+        self._ready = threading.Event()
+        self.tid = 0
+        threading.Thread(target=self._run, name="mouse-hook", daemon=True).start()
+        self._ready.wait(2)
+
+    def _run(self):
+        msg = W.MSG()
+        user32.PeekMessageW(C.byref(msg), None, 0, 0, PM_NOREMOVE)  # create this thread's queue
+        self.tid = kernel32.GetCurrentThreadId()
+        self._ready.set()
+        while user32.GetMessageW(C.byref(msg), None, 0, 0) > 0:
+            if msg.message == WM_HOOK_ON:
+                if not self._hook:
+                    self._hook = user32.SetWindowsHookExW(WH_MOUSE_LL, self._proc,
+                                                          kernel32.GetModuleHandleW(None), 0)
+                    if not self._hook:
+                        print("[t0] mouse hook failed:", C.get_last_error(), flush=True)
+            elif msg.message == WM_HOOK_OFF:
+                self._unhook()
+            else:
+                user32.TranslateMessage(C.byref(msg))
+                user32.DispatchMessageW(C.byref(msg))
+        self._unhook()
+
+    def _unhook(self):
+        if self._hook:
+            user32.UnhookWindowsHookEx(self._hook)
+            self._hook = None
+
+    def on(self):
+        user32.PostThreadMessageW(self.tid, WM_HOOK_ON, 0, 0)
+
+    def off(self):
+        user32.PostThreadMessageW(self.tid, WM_HOOK_OFF, 0, 0)
+
+    def stop(self):
+        user32.PostThreadMessageW(self.tid, WM_QUIT, 0, 0)
 
 
 def foreground_exe():
@@ -148,6 +220,25 @@ def _mtime():
         return None
 
 
+def load_state():
+    try:
+        with open(STATE_PATH, encoding="utf-8") as f:
+            st = json.load(f)
+        return st if isinstance(st, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(st):
+    tmp = STATE_PATH + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        os.replace(tmp, STATE_PATH)
+    except OSError as e:
+        print("[t0] state.json not saved:", e)
+
+
 def log_event(event, label=""):
     exe = foreground_exe()
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -169,6 +260,11 @@ class T0:
         self._apply(cfgcheck.check(cfg))
         self.cfg_mtime = _mtime()
 
+        # before the window: its proc already runs inside CreateWindowEx
+        self.pinned = False  # opened / switched by the hotkey: stays until the hotkey again
+        self.scale = 1.0     # DPI scale of the monitor the menu is on
+        self.drag = None     # (cursor x, y, window x, y) at button down while dragging the pinned menu
+        self.state = load_state()
         self.ov = overlay.Overlay(self._on_message)
         self.open = False
         self.sel = 0
@@ -182,8 +278,8 @@ class T0:
         self.adjust = None   # adjust slot while in adjust mode (menu stays open, steps send its keys)
         self.adj_acc = 0     # steps not sent yet: + = cw, - = ccw
         self.adj_flash = 0
-        self.hook = None
         self._hook_proc = HOOKPROC(self._mouse_hook)
+        self.hook = HookThread(self._hook_proc)  # installed only while the menu is open
 
         if not self._register_main():
             raise SystemExit(f"hotkey {self.hotkey} is taken by another program "
@@ -237,7 +333,8 @@ class T0:
 
     def _check_reload(self):
         m = _mtime()
-        if m == self.cfg_mtime or self.open or self.pending is not None:
+        busy = self.open and not (self.pinned and self.adjust is None and self.drag is None)
+        if m == self.cfg_mtime or busy or self.pending is not None:
             return  # unchanged, or busy: try again next tick
         self.cfg_mtime = m
         try:
@@ -254,7 +351,11 @@ class T0:
                 self.hotkey, self.hk_mods, self.hk_vk = old
                 self._register_main()
         self.frames.clear()
+        self.warm_queue = []  # slot indexes of the old config
         self.tray.set_tip(self.tray_tip())
+        if self.open:  # pinned menu: show the new config in place
+            self.sel = min(self.sel, len(self.slots) - 1)
+            self._resize(int(round(self.base_px * self.scale)))
         print(f"[t0] config reloaded. hotkey={self.hotkey}  set={self.set_name} ({len(self.slots)} slots)")
 
     # ---- frames ----
@@ -278,10 +379,12 @@ class T0:
         return img
 
     # ---- open / close ----
-    def open_menu(self):
-        pt, work, scale = overlay.cursor_monitor()
-        self.diameter = int(round(self.base_px * scale))
-        pos = overlay.place_near(pt, work, self.diameter, int(24 * scale))
+    def open_menu(self, pinned=False):
+        pos = self._saved_pin_pos() if pinned else None
+        if pos is None:
+            pt, work, self.scale = overlay.cursor_monitor()
+            self.diameter = int(round(self.base_px * self.scale))
+            pos = overlay.place_near(pt, work, self.diameter, int(24 * self.scale))
         self.sel = 0
         self.wheel_acc = 0
         self.ov.set_image(self.frame(self.sel), pos, alpha=FADE_STEPS[0])
@@ -291,26 +394,100 @@ class T0:
         self.fade_i = 0
         user32.SetTimer(self.ov.hwnd, T_FADE, 16, None)
         user32.SetTimer(self.ov.hwnd, T_IDLE, 200, None)
-        user32.RegisterHotKey(self.ov.hwnd, HK_ESC, MOD_NOREPEAT, VK_ESCAPE)
-        self.hook = user32.SetWindowsHookExW(WH_MOUSE_LL, self._hook_proc, kernel32.GetModuleHandleW(None), 0)
-        if not self.hook:
-            print("[t0] mouse hook failed:", C.get_last_error())
         self.warm_queue = [i for i in range(len(self.slots)) if (self.diameter, i) not in self.frames]
         if self.warm_queue:
             user32.SetTimer(self.ov.hwnd, T_WARM, 10, None)
-        log_event("open")
+        if pinned:
+            self.pin()
+        else:
+            user32.RegisterHotKey(self.ov.hwnd, HK_ESC, MOD_NOREPEAT, VK_ESCAPE)
+            self.hook.on()
+            log_event("open")
+
+    def pin(self):
+        """Open menu -> pinned: no idle close, real wheel left to the apps, Esc not taken, draggable."""
+        if self.pinned or not self.open:
+            return
+        self.pinned = True
+        self.hook.off()
+        user32.UnregisterHotKey(self.ov.hwnd, HK_ESC)  # pinned for long: the apps need their Esc
+        self.wheel_acc = 0
+        self.ov.set_clickable(True)
+        log_event("pin")
+
+    def _saved_pin_pos(self):
+        """Top-left for the pinned menu from state.json, or None (never saved / that monitor is gone).
+        Saved as the circle's center so a DPI change keeps the spot."""
+        c = self.state.get("pin_center")
+        if not (isinstance(c, list) and len(c) == 2 and all(isinstance(v, int) for v in c)):
+            return None
+        m = overlay.monitor_at(W.POINT(*c), nearest=False)
+        if m is None:
+            return None
+        work, self.scale = m
+        self.diameter = int(round(self.base_px * self.scale))
+        return self._clamp(c[0] - self.diameter // 2, c[1] - self.diameter // 2, work)
+
+    def _clamp(self, x, y, work):
+        d = self.diameter
+        return (max(work.left, min(x, work.right - d)), max(work.top, min(y, work.bottom - d)))
+
+    def _current_frame(self):
+        return self.adjust_frame() if self.adjust is not None else self.frame(self.sel)
+
+    def _resize(self, diameter):
+        """New diameter (DPI / size change) keeping the circle's center."""
+        x, y = self.ov.pos
+        cx, cy = x + self.diameter // 2, y + self.diameter // 2
+        self.diameter = diameter
+        work, _ = overlay.monitor_at(W.POINT(cx, cy))
+        self.ov.set_image(self._current_frame(), self._clamp(cx - diameter // 2, cy - diameter // 2, work))
+
+    # ---- drag (pinned only; the window gets mouse input only while pinned) ----
+    def _drag_start(self):
+        pt = overlay.cursor_pos()
+        x, y = self.ov.pos
+        self.drag = (pt.x, pt.y, x, y)
+        user32.SetCapture(self.ov.hwnd)
+
+    def _drag_move(self):
+        if self.drag is None:
+            return
+        pt = overlay.cursor_pos()
+        sx, sy, wx, wy = self.drag
+        self.ov.move(wx + pt.x - sx, wy + pt.y - sy)
+
+    def _drag_end(self):
+        if self.drag is None:
+            return
+        self.drag = None
+        x, y = self.ov.pos
+        cx, cy = x + self.diameter // 2, y + self.diameter // 2
+        work, scale = overlay.monitor_at(W.POINT(cx, cy))
+        if scale != self.scale:  # dropped on a monitor with another DPI: redraw at its size
+            self.scale = scale
+            self._resize(int(round(self.base_px * scale)))
+        else:
+            self.ov.move(*self._clamp(x, y, work))
+        x, y = self.ov.pos
+        self.state["pin_center"] = [x + self.diameter // 2, y + self.diameter // 2]
+        save_state(self.state)
 
     def close_menu(self, event, label=""):
         if not self.open:
             return
         self.open = False
+        if self.pinned:
+            self.pinned = False
+            if self.drag is not None:
+                self.drag = None
+                user32.ReleaseCapture()
+            self.ov.set_clickable(False)
         if self.adjust is not None:
             if self.adj_acc:
                 print(f"[t0] adjust closed with {self.adj_acc} steps unsent")
             self.adjust, self.adj_acc, self.adj_flash = None, 0, 0
-        if self.hook:
-            user32.UnhookWindowsHookEx(self.hook)
-            self.hook = None
+        self.hook.off()
         user32.UnregisterHotKey(self.ov.hwnd, HK_ESC)
         for t in (T_IDLE, T_FADE, T_WARM, T_ADJ, T_FLASH):
             user32.KillTimer(self.ov.hwnd, t)
@@ -322,7 +499,10 @@ class T0:
         if "cw" in slot:
             self.enter_adjust(slot)
             return
-        self.close_menu("run", slot["label"])
+        if self.pinned:
+            log_event("run", slot["label"])  # pinned: the menu stays
+        else:
+            self.close_menu("run", slot["label"])
         # user is still holding the hotkey modifiers; wait until released,
         # otherwise the app would get e.g. Ctrl+Alt+Z instead of Ctrl+Z
         self.pending = (slot["keys"], slot["timing"], time.monotonic() + SEND_WAIT_S)
@@ -349,6 +529,18 @@ class T0:
         self.last_input = time.monotonic()
         self.show_frame(self.adjust_frame())
         log_event("adjust", slot["label"])
+
+    def leave_adjust(self):
+        """Adjust mode -> back to the menu, same slot selected. Steps still queued are dropped."""
+        label = self.adjust["label"]
+        if self.adj_acc:
+            print(f"[t0] adjust left with {self.adj_acc} steps unsent")
+        self.adjust, self.adj_acc, self.adj_flash = None, 0, 0
+        for t in (T_ADJ, T_FLASH):
+            user32.KillTimer(self.ov.hwnd, t)
+        self.last_input = time.monotonic()
+        self.show_frame(self.frame(self.sel))
+        log_event("back", label)
 
     def adjust_step(self, delta):
         """delta > 0 = clockwise = cw keys. Sent from a timer, one step per tick."""
@@ -378,6 +570,9 @@ class T0:
         hold_s, gap_s = self.adjust["timing"]
         try:
             actions.send(self.adjust["cw" if sign > 0 else "ccw"], hold_s, gap_s)
+            if TIMING and getattr(self, "_ev_t", None):
+                print(f"[timing] sent {sign:+d}  recv->sent {(time.perf_counter() - self._ev_t) * 1000:5.1f} ms"
+                      f"  pending {self.adj_acc}", flush=True)
         except OSError as e:
             print("[t0] send failed:", e)
             self.adj_acc = 0
@@ -389,9 +584,11 @@ class T0:
         try:
             if code == 0 and wp == WM_MOUSEWHEEL and self.open:
                 ms = MSLLHOOKSTRUCT.from_address(lp)
+                if ms.dwExtraInfo == actions.AGENT_TAG:  # our own ctrl+wheel output: let it through
+                    return user32.CallNextHookEx(None, code, wp, lp)
                 delta = C.c_short((ms.mouseData >> 16) & 0xFFFF).value
-                self.wheel_acc += delta
-                user32.PostMessageW(self.ov.hwnd, WM_APP_REDRAW, 0, 0)
+                # runs on the hook thread: hand the delta over, wheel_acc is the window thread's only
+                user32.PostMessageW(self.ov.hwnd, WM_APP_REDRAW, delta & 0xFFFF, 0)
                 return 1  # swallow: the app under the cursor must not scroll
         except Exception as e:
             print("[t0] hook error:", repr(e))
@@ -413,20 +610,43 @@ class T0:
     def _on_message(self, hwnd, msg, wp, lp):
         if msg == WM_HOTKEY:
             actions.mask_alt_menu()
-            if wp == HK_MAIN:
-                if self.adjust is not None:
-                    self.close_menu("done", self.adjust["label"])
+            if wp == HK_MAIN:  # closed -> open pinned; short-lived (dial) -> pinned; pinned -> close
+                if self.pinned:
+                    self.close_menu("unpin", self.adjust["label"] if self.adjust is not None else "")
                 elif self.open:
-                    self.run_selected()
+                    self.pin()
                 elif self.pending is None:
-                    self.open_menu()
+                    self.open_menu(pinned=True)
             elif wp == HK_ESC:
                 self.close_menu("cancel")
             return 0
         if msg == WM_APP_REDRAW:
             if self.open:
+                self.wheel_acc += C.c_short(wp & 0xFFFF).value
                 self._apply_wheel()
             return 0
+        if self.pinned:  # mouse input reaches the window only while pinned (not click-through)
+            if msg == WM_SETCURSOR:
+                user32.SetCursor(user32.LoadCursorW(None, C.c_void_p(IDC_SIZEALL)))
+                return 1
+            if msg == WM_LBUTTONDOWN:
+                self._drag_start()
+                return 0
+            if msg == WM_MOUSEMOVE:
+                self._drag_move()
+                return 0
+            if msg == WM_LBUTTONUP:
+                user32.ReleaseCapture()  # -> WM_CAPTURECHANGED ends the drag
+                self._drag_end()
+                return 0
+            if msg == WM_CAPTURECHANGED:
+                self._drag_end()
+                return 0
+            if msg == WM_MOUSEWHEEL:  # wheel over the circle = move selection / adjust
+                if user32.GetMessageExtraInfo() != actions.AGENT_TAG:  # not our own ctrl+wheel output
+                    self.wheel_acc += C.c_short((wp >> 16) & 0xFFFF).value
+                    self._apply_wheel()
+                return 0
         if msg == WM_TIMER:
             if wp == T_FADE:
                 self.fade_i += 1
@@ -437,7 +657,7 @@ class T0:
                     self.ov.present(FADE_STEPS[self.fade_i])
             elif wp == T_IDLE:
                 limit = self.adjust["close_s"] if self.adjust is not None else self.idle_s
-                if self.open and time.monotonic() - self.last_input > limit:
+                if self.open and not self.pinned and time.monotonic() - self.last_input > limit:
                     self.close_menu("timeout", self.adjust["label"] if self.adjust is not None else "")
             elif wp == T_SEND:
                 if self.pending:
@@ -477,6 +697,7 @@ class T0:
             print("[t0] quit")
             self.tray.destroy()
             self.close_menu("quit") if self.open else None
+            self.hook.stop()
             user32.KillTimer(self.ov.hwnd, T_CFG)
             user32.UnregisterHotKey(self.ov.hwnd, HK_MAIN)
             self.ov.destroy()

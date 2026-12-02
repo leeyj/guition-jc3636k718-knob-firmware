@@ -9,6 +9,35 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## PC agent 0.4.0 — 2026-12-02 (firmware unchanged, 1.2.10)
+
+- **Pinned menu.** ``Alt+` `` opens the menu pinned (or pins the one the knob opened, also in adjust mode); pressed
+  again it unpins and closes. A pinned menu does not close by itself and stays after running a slot, so you can
+  switch between e.g. align and zoom without reopening it.
+  - Knob while pinned: turn = choose, tap = run, swipe sideways = switch set, **swipe up = unpin and close**
+    (also from adjust mode), swipe down = nothing. In adjust mode tap / swipe sideways / swipe down go back to the menu.
+  - Drag the circle with the mouse to move it. The center is saved in `state.json` (next to `config.json`, ignored by
+    git) and the next pin opens there; if that monitor is gone it opens next to the pointer.
+  - While pinned `Esc` is not taken from your apps and the mouse wheel is not hooked; the wheel over the circle
+    chooses / adjusts.
+- **Changed:** the hotkey no longer runs the selected slot. The keyboard-only path (hotkey → mouse wheel → hotkey runs)
+  is gone; `t0_mouse.py` alone can open, pin and choose but not run.
+- **Numeric keypad keys:** `num0`..`num9`, `numplus` `numminus` `numstar` `numslash` `numdot` (aliases `numadd` `numsub`
+  `nummul` `numdiv` `numdec`). Some apps only take these (Paint brush size = Ctrl + numpad +/−). The settings window
+  records keypad keys; the menu shows them as `Num+`, `Num5`, ….
+- **Mouse wheel keys:** `wheelup` `wheeldown` `wheelleft` `wheelright` — one notch while the modifiers are held, sent to
+  the window under the pointer (e.g. PowerPoint zoom = `ctrl+wheelup` / `ctrl+wheeldown`, Excel sideways =
+  `wheelright` / `wheelleft`). Shown as `Wheel↑` etc. Not allowed in `hotkey`.
+- **Fix:** adjust-slot steps were sent about 0.3 s late (the mouse hook now runs on its own thread, and the agent's own
+  wheel input passes through it).
+
+**한국어 요약:** PC agent 0.4.0 (펌웨어 그대로). ``Alt+` `` = 메뉴 **고정** — 실행해도 안 닫히고 끌어서 옮김
+(자리는 `state.json`), 다이얼 위로 쓸기 또는 ``Alt+` `` 로 풂. **바뀐 동작:** 단축키로 실행하는 키보드 길은 없어짐.
+숫자 키패드 키 (`numplus`·`num0` 등, 그림판 굵기처럼 키패드만 받는 앱용)와 마우스 휠 키 (`ctrl+wheelup`·`wheelright` 등,
+포인터 아래 창으로 감) 추가. 조절 칸이 0.3초쯤 늦게 가던 것 고침.
+
+---
+
 ## Docs — 2026-12-02 (no version change)
 
 - README (en, ko): two short demo videos under the cat — Scroll (mouse wheel) and Radial (PC agent menu in Excel).

@@ -334,12 +334,15 @@ const NAMED = { Space: "space", Enter: "enter", NumpadEnter: "enter", Tab: "tab"
   Backspace: "backspace", Delete: "delete", Insert: "insert", Home: "home", End: "end",
   PageUp: "pgup", PageDown: "pgdn", ArrowLeft: "left", ArrowUp: "up", ArrowRight: "right", ArrowDown: "down",
   ContextMenu: "apps", Equal: "=", Minus: "-", Comma: "comma", Period: ".", Slash: "/", Semicolon: ";",
-  Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Backquote: "`" };
+  Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Backquote: "`",
+  NumpadAdd: "numplus", NumpadSubtract: "numminus", NumpadMultiply: "numstar", NumpadDivide: "numslash",
+  NumpadDecimal: "numdot" };
 function keyName(code) {
   if (NAMED[code]) return NAMED[code];
   let m = /^Key([A-Z])$/.exec(code); if (m) return m[1].toLowerCase();
   m = /^Digit(\d)$/.exec(code); if (m) return m[1];
   m = /^F(\d{1,2})$/.exec(code); if (m && +m[1] <= 24) return "f" + m[1];
+  m = /^Numpad(\d)$/.exec(code); if (m) return "num" + m[1];
   return null;
 }
 let rec = null; // {btn, input, single, chords, lone}

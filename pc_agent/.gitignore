@@ -10,6 +10,8 @@ config.json
 config.json.prev
 config.json.tmp
 usage_log.csv
+state.json
+state.json.tmp
 agent.log
 agent.log.old
 .write_probe

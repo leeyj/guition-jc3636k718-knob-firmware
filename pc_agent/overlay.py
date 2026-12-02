@@ -30,7 +30,9 @@ ULW_ALPHA = 0x2
 AC_SRC_OVER, AC_SRC_ALPHA = 0, 1
 WM_MOUSEACTIVATE = 0x0021
 MA_NOACTIVATE = 3
-MONITOR_DEFAULTTONEAREST = 2
+MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTONEAREST = 0, 2
+GWL_EXSTYLE = -20
+SWP_NOZORDER, SWP_FRAMECHANGED = 0x4, 0x20
 MDT_EFFECTIVE_DPI = 0
 
 
@@ -78,6 +80,8 @@ _sig(user32, "GetDC", [W.HWND], W.HDC)
 _sig(user32, "ReleaseDC", [W.HWND, W.HDC], C.c_int)
 _sig(user32, "GetCursorPos", [C.POINTER(W.POINT)], W.BOOL)
 _sig(user32, "MonitorFromPoint", [W.POINT, W.DWORD], W.HMONITOR)
+_sig(user32, "GetWindowLongPtrW", [W.HWND, C.c_int], C.c_ssize_t)
+_sig(user32, "SetWindowLongPtrW", [W.HWND, C.c_int, C.c_ssize_t], C.c_ssize_t)
 _sig(user32, "GetMonitorInfoW", [W.HMONITOR, C.POINTER(MONITORINFO)], W.BOOL)
 _sig(shcore, "GetDpiForMonitor", [W.HMONITOR, C.c_int, C.POINTER(W.UINT), C.POINTER(W.UINT)], C.c_long)
 _sig(gdi32, "CreateCompatibleDC", [W.HDC], W.HDC)
@@ -94,16 +98,30 @@ def enable_dpi_awareness():
     user32.SetProcessDpiAwarenessContext(W.HANDLE(-4))
 
 
-def cursor_monitor():
-    """-> (cursor POINT, work RECT, scale) in physical pixels for the cursor's monitor."""
+def cursor_pos():
     pt = W.POINT()
     user32.GetCursorPos(C.byref(pt))
-    hmon = user32.MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+    return pt
+
+
+def monitor_at(pt, nearest=True):
+    """-> (work RECT, scale) for the monitor holding pt (physical pixels), or None when
+    nearest=False and pt is on no monitor (e.g. a saved position on an unplugged screen)."""
+    hmon = user32.MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST if nearest else MONITOR_DEFAULTTONULL)
+    if not hmon:
+        return None
     mi = MONITORINFO(cbSize=C.sizeof(MONITORINFO))
     user32.GetMonitorInfoW(hmon, C.byref(mi))
     dx, dy = W.UINT(96), W.UINT(96)
     shcore.GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, C.byref(dx), C.byref(dy))
-    return pt, mi.rcWork, dx.value / 96.0
+    return mi.rcWork, dx.value / 96.0
+
+
+def cursor_monitor():
+    """-> (cursor POINT, work RECT, scale) in physical pixels for the cursor's monitor."""
+    pt = cursor_pos()
+    work, scale = monitor_at(pt)
+    return pt, work, scale
 
 
 def place_near(pt, work, size, offset):
@@ -207,6 +225,27 @@ class Overlay:
                 print("[overlay] UpdateLayeredWindow failed:", C.get_last_error())
         finally:
             user32.ReleaseDC(None, screen)
+
+    @property
+    def pos(self):
+        return self._pos
+
+    @property
+    def size(self):
+        return self._size
+
+    def move(self, x, y, alpha=255):
+        self._pos = (int(x), int(y))
+        self.present(alpha)
+
+    def set_clickable(self, on):
+        """on = the window gets mouse input (pinned menu: drag, wheel); off = clicks fall through.
+        Still WS_EX_NOACTIVATE + MA_NOACTIVATE: a click never takes focus from the app."""
+        ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        ex = (ex & ~WS_EX_TRANSPARENT) if on else (ex | WS_EX_TRANSPARENT)
+        user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex)
+        user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER
+                            | SWP_NOACTIVATE | SWP_FRAMECHANGED)
 
     def show(self):
         user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0,

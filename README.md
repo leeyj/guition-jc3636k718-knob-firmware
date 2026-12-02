@@ -290,6 +290,9 @@ Make it your own cat.
 
 Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 
+- **PC agent 0.4.0** (2026-12-02, firmware unchanged) — ``Alt+` `` now **pins** the menu (stays on screen, drag to move;
+  knob swipe up unpins). Numeric keypad keys (`numplus`, `num0`…) and mouse wheel keys (`ctrl+wheelup`, `wheelright`…).
+  Fix: adjust-slot steps were sent about 0.3 s late. **Changed:** the keyboard-only path (hotkey → wheel → hotkey runs) is gone.
 - **1.2.10** — **fix:** pairing a second or third host could silently delete the first host's pairing
   (the bond store was full and the BLE library dropped the oldest host). Slots are never dropped now.
   Serial command `k` shows the bond store. Update recommended if you use Bluetooth with more than one host.

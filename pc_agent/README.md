@@ -1,14 +1,14 @@
 # PC agent — radial menu for the knob (Windows)
 
-**Version 0.3.0** · [한국어](README.ko.md)
+**Version 0.4.0** · [한국어](README.ko.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">
 
 Turn the knob in **Radial** mode and a round menu of shortcuts opens on your PC screen.
 Turn to choose, tap the knob screen to run, swipe sideways on the knob to switch sets
 (e.g. "PowerPoint align" / "Excel"). An **adjust slot** (e.g. zoom) stays open after the tap: every knob step
-sends its key, so you can zoom, resize or nudge without reopening the menu. It also works without the knob: a hotkey (``Alt+` ``) opens the
-same menu, the mouse wheel chooses, the hotkey again runs it.
+sends its key, so you can zoom, resize or nudge without reopening the menu. The hotkey (``Alt+` ``) **pins** the menu:
+it stays on screen (drag it anywhere) while you pick and run slots with the knob.
 
 ```
 knob (Radial mode)  --vendor HID over USB or Bluetooth: turn / tap / swipe events-->  pc_agent  --keys from config.json-->  active app
@@ -45,7 +45,8 @@ python hid_log.py         # print knob events only (sends no keys). --list = lis
 - Tray icon: left click = settings, right click = menu (current set, hotkey, knob connected or not,
   open settings, reload settings, quit). Windows 11 hides new icons under `^` — drag it onto the taskbar.
 - Only one agent at a time (a second one shows "already running" and exits).
-- `t0_mouse.py` is the hotkey-only version (no knob). Do not run it together with `agent.py` (same hotkey).
+- `t0_mouse.py` is the menu without the knob (for testing: it can open, pin and choose, but not run). Do not run it
+  together with `agent.py` (same hotkey).
 
 ### Using it
 
@@ -56,7 +57,7 @@ python hid_log.py         # print knob events only (sends no keys). --list = lis
 | knob swipe sideways | open with the next / previous set | switch set |
 | knob swipe down | — | close (in adjust mode: back to the menu) |
 | knob swipe up | — | close |
-| ``Alt+` `` | open | run the selected slot (sent when you release the key) |
+| ``Alt+` `` | open **pinned** | pin it (if pinned: unpin and close) |
 | mouse wheel | — | move selection |
 | `Esc` / `idle_close_s` without input | — | close |
 
@@ -71,9 +72,26 @@ On start the first set is used; the current set is not saved. Swipe: finger left
 | knob swipe down | back to the menu, same slot selected |
 | knob swipe up | close |
 | mouse wheel | down = `cw`, up = `ccw` |
-| ``Alt+` `` / `Esc` / `close_s` without input | close |
+| ``Alt+` `` | pin (stays in adjust mode) |
+| `Esc` / `close_s` without input | close |
 
 Turning fast queues at most 8 steps (sent 20 ms apart); turning the other way drops the steps still queued.
+
+**Pinned menu** (``Alt+` ``) — for work where you keep coming back to the menu (e.g. align, zoom, align again):
+
+| Input | Pinned |
+|---|---|
+| knob turn / tap | choose / run — the menu stays open after running |
+| knob swipe sideways | switch set |
+| knob swipe up | unpin and close (also from adjust mode) |
+| knob swipe down | nothing (in adjust mode: back to the menu) |
+| knob tap / swipe sideways in adjust mode | back to the menu |
+| mouse: drag the circle | move it; the place is remembered (`state.json`) for the next pin |
+| mouse wheel over the circle | choose (in adjust mode: adjust) |
+| ``Alt+` `` | unpin and close |
+
+While pinned there is no auto close, `Esc` is left to your apps, and the mouse wheel elsewhere is not taken.
+Dragging the circle can take the focus or selection away from the app — select again after moving it.
 
 ## Build an exe (PCs without Python)
 
@@ -118,6 +136,12 @@ An **adjust slot** has `cw` + `ccw` instead of `keys` (in the settings window: t
 - `keys` — `+` = together, `,` = one after another. E.g. `ctrl+shift+l`, `alt,h,o,i` (Office ribbon keys)
   - modifiers: `ctrl` `shift` `alt` `win`
   - named keys: `space enter tab esc backspace delete insert home end pgup pgdn left up right down f1`..`f24` `apps`
+  - numeric keypad: `num0`..`num9`, `numplus` `numminus` `numstar` `numslash` `numdot` (also `numadd` `numsub`
+    `nummul` `numdiv` `numdec`). Some apps only take these, e.g. Paint brush size = `ctrl+numplus` / `ctrl+numminus`.
+    The settings window records them when you press the keypad keys
+  - mouse wheel: `wheelup` `wheeldown` `wheelleft` `wheelright` — one notch, sent to the window **under the mouse
+    pointer** (not the focused one). E.g. PowerPoint zoom only works with Ctrl + wheel:
+    `"cw": "ctrl+wheelup", "ccw": "ctrl+wheeldown"`; Excel sideways = `wheelright` / `wheelleft`. Not allowed in `hotkey`
   - symbols: `=` `-` `.` `/` `;` `'` `[` `]` `\` `` ` ``, comma = `comma`, the `+` key = `plus`
   - an unknown name is reported at start (the agent does not run with a broken file)
 - Timing (ms, 0..1000): `hold_ms` = how long each key is held, `gap_ms` = pause between `,` steps.

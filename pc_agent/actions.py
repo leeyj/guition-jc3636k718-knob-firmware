@@ -61,7 +61,25 @@ NAMED = {
 }
 for _i in range(1, 25):
     NAMED[f"f{_i}"] = 0x6F + _i
-EXTENDED = {0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B, 0x5C, 0x5D}
+# numeric keypad: a different key code from the main-row keys, and some apps only accept these
+# (e.g. Paint: Ctrl + numpad +/- = brush size). '+' joins keys, so the names are spelled out.
+NAMED.update({"numplus": 0x6B, "numadd": 0x6B, "numminus": 0x6D, "numsub": 0x6D,
+              "numstar": 0x6A, "nummul": 0x6A, "numslash": 0x6F, "numdiv": 0x6F,
+              "numdot": 0x6E, "numdec": 0x6E})
+for _i in range(10):
+    NAMED[f"num{_i}"] = 0x60 + _i
+EXTENDED = {0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B, 0x5C, 0x5D, 0x6F}
+
+# mouse wheel as a pseudo key: "ctrl+wheelup" = hold Ctrl, one wheel notch, release.
+# Codes live outside the 0-255 VK range so they never collide with a real key.
+# wheelleft/right = horizontal wheel (tilt), e.g. Excel scrolls sideways; positive = right.
+WHEEL_UP, WHEEL_DOWN, WHEEL_LEFT, WHEEL_RIGHT = 0x10001, 0x10002, 0x10003, 0x10004
+INPUT_MOUSE = 0
+MOUSEEVENTF_WHEEL, MOUSEEVENTF_HWHEEL = 0x0800, 0x1000
+WHEEL = {WHEEL_UP: (MOUSEEVENTF_WHEEL, 120), WHEEL_DOWN: (MOUSEEVENTF_WHEEL, -120),
+         WHEEL_LEFT: (MOUSEEVENTF_HWHEEL, -120), WHEEL_RIGHT: (MOUSEEVENTF_HWHEEL, 120)}
+NAMED.update({"wheelup": WHEEL_UP, "wheeldown": WHEEL_DOWN,
+              "wheelleft": WHEEL_LEFT, "wheelright": WHEEL_RIGHT})
 
 # modifier keys a user may still be holding (Ctrl/Alt/Shift/Win, both sides)
 HELD_CHECK = (0x10, 0x11, 0x12, 0x5B, 0x5C)
@@ -98,7 +116,18 @@ def hotkey_spec(chord):
         if vk not in MOD_FLAGS:
             raise ValueError(f"hotkey: only modifiers before the last key: {chord!r}")
         mods |= MOD_FLAGS[vk]
+    if vks[-1] in WHEEL:
+        raise ValueError(f"hotkey: the wheel cannot be a hotkey: {chord!r}")
     return mods, vks[-1]
+
+
+def _wheel(code):
+    """One wheel notch at the cursor (goes to the window under the cursor)."""
+    flag, delta = WHEEL[code]
+    i = INPUT(type=INPUT_MOUSE)
+    i.u.mi = MOUSEINPUT(dx=0, dy=0, mouseData=delta & 0xFFFFFFFF, dwFlags=flag,
+                        time=0, dwExtraInfo=AGENT_TAG)
+    return i
 
 
 def _ki(vk, up):
@@ -123,8 +152,9 @@ def send(keys, hold_s=0.0, gap_s=0.03):
     for idx, chord in enumerate(parse(keys)):
         if idx:
             time.sleep(gap_s)
-        downs = [_ki(vk, False) for vk in chord]
-        ups = [_ki(vk, True) for vk in reversed(chord)]
+        # the wheel has no 'up': it fires once in the 'down' pass, while the modifiers are held
+        downs = [_wheel(vk) if vk in WHEEL else _ki(vk, False) for vk in chord]
+        ups = [_ki(vk, True) for vk in reversed(chord) if vk not in WHEEL]
         if hold_s > 0:
             _send(downs)
             time.sleep(hold_s)

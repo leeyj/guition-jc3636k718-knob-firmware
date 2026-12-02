@@ -6,6 +6,8 @@
   adjust slot: tap = adjust mode -- turn clockwise = cw keys, counter-clockwise = ccw keys,
   tap / swipe / the slot's close_s without input = close.
   vertical swipe (fw 1.2.9): down = one step back (adjust -> menu, menu -> closed), up = close all.
+  pinned menu (hotkey, see t0_mouse.py): turn = select, tap = run and the menu stays; in adjust mode
+  tap / swipe down / side swipe = back to the menu; swipe up = unpin and close (like the hotkey).
 
 Run:  python agent.py   (instead of t0_mouse.py -- both register the same hotkey). Ctrl+C to quit.
 Log:  usage_log.csv -- dial actions are logged as 'open/dial', 'run/dial', ...
@@ -80,7 +82,7 @@ class Agent(t0_mouse.T0):
                     if seq == last_seq:
                         continue
                     last_seq = seq
-                    self.events.put((kind, delta))
+                    self.events.put((kind, delta, time.perf_counter()))
                     user32.PostMessageW(self.ov.hwnd, WM_APP_DIAL, 0, 0)
             except OSError as e:
                 print(f"[agent] knob lost ({e}) - reconnecting", flush=True)
@@ -103,17 +105,22 @@ class Agent(t0_mouse.T0):
     def _dial(self, kind, delta):
         if self.pending is not None:  # keys still being sent
             return
+        self.src = "dial"
+        if self.pinned and kind == EV_SWIPE_V and delta == 1:  # swipe up = close all, pin included
+            self.close_menu("unpin", self.adjust["label"] if self.adjust is not None else "")
+            return
+        if self.pinned and self.adjust is not None and kind in (EV_TAP, EV_SWIPE, EV_SWIPE_V):
+            self.leave_adjust()  # pinned: leaving adjust goes back to the menu, never closes it
+            return
         if kind == EV_SWIPE_V and delta in (1, -1):
-            if not self.open:
-                return  # closed: nothing to go back from
-            self.src = "dial"
+            if not self.open or self.pinned:
+                return  # closed: nothing to go back from; pinned: swipe down does not close (up does, above)
             if self.adjust is not None and delta < 0:
                 self.leave_adjust()
             else:
                 self.close_menu("close", self.adjust["label"] if self.adjust is not None else "")
             return
         if self.adjust is not None:
-            self.src = "dial"
             if kind == EV_TURN:
                 self.adjust_step(delta)
             elif kind in (EV_TAP, EV_SWIPE):
@@ -121,7 +128,6 @@ class Agent(t0_mouse.T0):
             return
         if kind == EV_TURN:
             if not self.open:
-                self.src = "dial"
                 self.open_menu()  # first turn only opens; selection starts at slot 0
                 return
             self.sel = (self.sel + delta) % len(self.slots)
@@ -131,7 +137,6 @@ class Agent(t0_mouse.T0):
             if len(self.sets) < 2:
                 return
             self.switch_set(delta)
-            self.src = "dial"
             self._log("set", self.set_name)
             if not self.open:
                 self.open_menu()  # show which set is now active; idle close as usual
@@ -141,18 +146,6 @@ class Agent(t0_mouse.T0):
         elif kind == EV_TAP and self.open:
             self.run_selected()
 
-    def leave_adjust(self):
-        """Adjust mode -> back to the menu, same slot selected. Steps still queued are dropped."""
-        label = self.adjust["label"]
-        if self.adj_acc:
-            print(f"[agent] adjust left with {self.adj_acc} steps unsent")
-        self.adjust, self.adj_acc, self.adj_flash = None, 0, 0
-        for t in (t0_mouse.T_ADJ, t0_mouse.T_FLASH):
-            user32.KillTimer(self.ov.hwnd, t)
-        self.last_input = time.monotonic()
-        self.show_frame(self.frame(self.sel))
-        self._log("back", label)
-
     def _on_message(self, hwnd, msg, wp, lp):
         if msg == WM_APP_KNOB:
             self.tray.set_tip(self.tray_tip())
@@ -160,12 +153,19 @@ class Agent(t0_mouse.T0):
         if msg == WM_APP_DIAL:
             while True:
                 try:
-                    kind, delta = self.events.get_nowait()
+                    kind, delta, t_recv = self.events.get_nowait()
                 except queue.Empty:
                     break
+                if t0_mouse.TIMING:  # DESK_AGENT_TIMING=1: where does a dial step wait?
+                    now = time.perf_counter()
+                    gap = (t_recv - self._t_prev) * 1000 if getattr(self, "_t_prev", None) else 0
+                    self._t_prev = t_recv
+                    print(f"[timing] ev {kind} {delta:+d}  hid gap {gap:6.1f} ms  recv->dispatch "
+                          f"{(now - t_recv) * 1000:5.1f} ms", flush=True)
+                self._ev_t = t_recv
                 self._dial(kind, delta)
             return 0
-        if msg == t0_mouse.WM_HOTKEY and wp == t0_mouse.HK_MAIN and not self.open:
+        if msg == t0_mouse.WM_HOTKEY and wp == t0_mouse.HK_MAIN:
             self.src = "key"
         return super()._on_message(hwnd, msg, wp, lp)
 

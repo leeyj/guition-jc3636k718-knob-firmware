@@ -53,11 +53,27 @@ def _glyph(code):
         return "?"
 
 
+_NUMPAD_SHOW = {"numplus": "Num+", "numadd": "Num+", "numminus": "Num-", "numsub": "Num-",
+                "numstar": "Num*", "nummul": "Num*", "numslash": "Num/", "numdiv": "Num/",
+                "numdot": "Num.", "numdec": "Num.",
+                "wheelup": "Wheel↑", "wheeldown": "Wheel↓",
+                "wheelleft": "Wheel←", "wheelright": "Wheel→"}
+
+
+def _pretty_key(k):
+    k = k.strip()
+    low = k.lower()
+    if low in _NUMPAD_SHOW:
+        return _NUMPAD_SHOW[low]
+    if len(low) == 4 and low.startswith("num") and low[3].isdigit():
+        return "Num" + low[3]
+    return k.capitalize() if len(k) > 1 else k.upper()
+
+
 def pretty_keys(keys):
     out = []
     for chord in keys.split(","):
-        out.append("+".join(p.strip().capitalize() if len(p.strip()) > 1 else p.strip().upper()
-                            for p in chord.split("+")))
+        out.append("+".join(_pretty_key(p) for p in chord.split("+")))
     return " , ".join(out)
 
 
