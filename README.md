@@ -97,7 +97,7 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 | Mode | Turn | Tap | Other |
 |---|---|---|---|
 | **PC volume** | volume up/down (1 key per detent) | play/pause | speaker icon = mute |
-| **Scroll** | mouse wheel, high-resolution + acceleration | vertical ↔ horizontal (double tap → Radial) | bottom button = `accel` / `fine`. Swipe left → **Media** page |
+| **Scroll** | mouse wheel, high-resolution + acceleration | vertical ↔ horizontal (double tap → Radial) | bottom button = `accel` / `fine` (+ direction button while no PC agent runs). Swipe left → **Media** page |
 | *Media* (Scroll page 2) | next / previous track (one per detent) | play/pause | swipe right → back to Scroll |
 | **Timer** | set minutes (0–60) | start / pause | LED ring shows remaining time; buzzes when done |
 | **Toy** | click sounds (two kinds, by direction) | stop | flick and let go = spinning top. Sends nothing |
@@ -108,6 +108,12 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 - **Double tap** jumps straight between **Scroll** and **Radial** (wherever they are in the list). On Scroll a single
   tap therefore switches the axis 0.4 s late; on Radial the first tap still goes to the agent at once.
   The window is `DOUBLE_TAP_MS` in `knob/modes.h`.
+- **Your own list and direction (1.3.0):** mode order, hidden modes, Scroll direction (vertical and horizontal
+  separately) and the two Scroll colours are kept on the knob. Not everyone expects the same way — it is the same
+  argument as "natural scrolling" on a Mac. Change them in the PC agent's settings window (**Knob** button), or,
+  without the agent, with the arrow button on the Scroll screen (the arrow = where clockwise goes; tap = flip this
+  axis). While the agent runs that button is hidden and the settings window is the place. BT can't be hidden
+  (you would never pair again). Hide Radial or Scroll and the double tap is off; a Scroll tap then switches at once.
 - A light haptic tick when a finger lands; taps within 1 s of turning are ignored on the volume / scroll pages
   (no accidental axis switch while scrolling).
 - Bottom LED ring glows dimly in the mode colour and brightens while you turn.
@@ -141,6 +147,7 @@ turn / tap / swipe events (a vendor HID report); the agent decides which keys to
 A slot can also be an **adjust slot** (e.g. zoom): tap it, then every knob step sends its clockwise / counter-clockwise
 keys until you tap, swipe or leave it alone. Swipe down = one step back (adjust → menu → closed), swipe up = close.
 The knob name turns grey (`Radial (no agent)`) while the agent is not running. See [pc_agent/README.md](pc_agent/README.md).
+The settings window's **Knob** button reads and writes the knob's own list / direction / colours (firmware 1.3.0+).
 
 <img src="docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint: one knob turn picks an align command for the selected shapes">
 
@@ -155,6 +162,10 @@ languages = drop a JSON file into `lang/`, see [pc_agent/README.md](pc_agent/REA
 Wi-Fi off by default, no OTA, no listening ports, **no HID keyboard** on USB or Bluetooth (the mouse only sends
 wheel values). Data from the PC or the network never turns into input. A new Bluetooth host can pair only inside
 a window you open on the knob, confirmed on the knob screen.
+
+What the PC *can* set (1.3.0): one fixed-format settings report changes only the mode order, hidden modes, Scroll
+direction and Scroll colours. The knob checks every field and keeps its old values on anything wrong. Any program
+on a connected PC can send it (no admin rights needed), but it can never change keys or actions, and BT can't be hidden.
 
 ### Optional: Wi-Fi + HTTP mode (e.g. Home Assistant)
 
@@ -193,6 +204,7 @@ Open the serial port (115200) and send one character:
 | `u` | pretend USB is unplugged (try the Bluetooth path while still seeing the log) |
 | `b` / `h` | start BLE now / show BLE report handles |
 | `k` | Bluetooth bond store: bonded hosts (+ slot) and subscription (CCCD) records per host |
+| `o` | settings: mode order, Scroll direction and colours |
 | `s` | screenshot: `python tools/screenshot.py --port COMx -o shot.png` saves the current screen as a PNG (needs `pip install pyserial pillow`) |
 | `v` | battery discharge log as CSV (one point every 30 min on battery, last 3 days) — helps tune the battery % curve |
 
@@ -290,6 +302,10 @@ Make it your own cat.
 
 Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 
+- **1.3.0 + PC agent 0.6.0** — **your own mode list and Scroll direction**: reorder and hide modes, reverse Scroll
+  (vertical / horizontal separately) and pick the two Scroll colours. Kept on the knob; set in the agent's settings
+  window (**Knob** button) or, without the agent, with a direction button on the Scroll screen. No re-pairing,
+  settings kept. Older agents keep working with 1.3.0; agent 0.6.0 with older firmware just greys out the Knob window.
 - **1.2.11** — double tap Radial → Scroll no longer misses the second tap: a tap in Radial flashes only the LED ring
   (the screen ring fade was redrawing right when the second tap came), and touch is read every 10 ms instead of 30,
   so very short or very fast taps are seen. **Fix:** one knob detent could count as two (mode list: PC volume →

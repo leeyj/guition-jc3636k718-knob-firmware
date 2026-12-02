@@ -16,7 +16,7 @@ VID = 0x303A
 USAGE_PAGE = 0xFF00
 REPORT_ID = 6
 PROTO_VER = 1
-KINDS = {1: "turn", 2: "tap", 3: "swipe", 4: "vswipe"}
+KINDS = {1: "turn", 2: "tap", 3: "swipe", 4: "vswipe", 5: "settings"}
 
 
 def knob_paths():
@@ -50,6 +50,95 @@ def parse(data):
     if delta > 127:
         delta -= 256
     return kind, delta, seq, ver
+
+
+# ---- settings channel (knob firmware 1.3.0+, modes.h SET_*) ----
+# Out b0 2 = read, 3 = write: 'K' 'S' . 0 . body . b62 = sum of b0..b61 (low 8 bits).
+# body (b4..b28): format 1 . reverse bits (1 vertical, 2 horizontal) . n . kinds[16] . RGB vertical . RGB horizontal.
+# In reply = kind 5: b1 result . b2 seq . b3 1 . body . b29 count . b30 kinds of the firmware [16] . b46 fw text [12] . b62 sum.
+# The knob checks everything and keeps the values (its NVS); it never takes keys or actions, and BT cannot be hidden.
+EV_SETTINGS = 5
+SET_READ, SET_WRITE = 2, 3
+SET_FMT = 1
+SET_MAX = 16
+REV_V, REV_H = 1, 2
+SET_RESULTS = {0: "ok", 1: "format", 2: "count", 3: "unknown mode", 4: "duplicate", 5: "BT must stay",
+               6: "unused bits", 7: "header"}
+# mode kinds (knob/modes.h ModeKind) -> names as the knob shows them. Unknown kinds show as 'Mode n'
+MODE_NAMES = {0: "PC volume", 1: "Scroll", 2: "Timer", 3: "HTTP", 4: "Toy", 5: "BT", 7: "Radial"}
+MODE_BT = 5
+
+
+def mode_name(kind):
+    return MODE_NAMES.get(kind, f"Mode {kind}")
+
+
+def _rgb(c):
+    return [(c >> 16) & 255, (c >> 8) & 255, c & 255]
+
+
+def settings_out(cmd, order=None, rev_v=False, rev_h=False, col_v=0, col_h=0):
+    """Output report (with Report ID first, as hidapi writes it)."""
+    r = [0] * 63
+    r[0], r[1], r[2] = cmd, ord("K"), ord("S")
+    if cmd == SET_WRITE:
+        order = list(order or [])
+        if not 1 <= len(order) <= SET_MAX:
+            raise ValueError("mode count")
+        body = [SET_FMT, (REV_V if rev_v else 0) | (REV_H if rev_h else 0), len(order)]
+        body += order + [0] * (SET_MAX - len(order)) + _rgb(col_v) + _rgb(col_h)
+        r[4:4 + len(body)] = body
+    r[62] = sum(r[:62]) & 0xFF
+    return [REPORT_ID] + r
+
+
+def parse_settings(data):
+    """Settings reply as a dict, or None (not a settings reply / bad checksum)."""
+    d = list(data)
+    if d and d[0] == REPORT_ID and len(d) >= 64:
+        d = d[1:]
+    if len(d) < 63 or d[0] != EV_SETTINGS or (sum(d[:62]) & 0xFF) != d[62]:
+        return None
+    n, n_all = d[6], d[29]
+    if n > SET_MAX or n_all > SET_MAX:
+        return None
+    return {
+        "result": d[1],
+        "result_text": SET_RESULTS.get(d[1], f"code {d[1]}"),
+        "format": d[4],
+        "order": d[7:7 + n],
+        "all": d[30:30 + n_all],
+        "rev_v": bool(d[5] & REV_V),
+        "rev_h": bool(d[5] & REV_H),
+        "col_v": (d[23] << 16) | (d[24] << 8) | d[25],
+        "col_h": (d[26] << 16) | (d[27] << 8) | d[28],
+        "fw": bytes(d[46:58]).split(b"\0")[0].decode("ascii", "replace"),
+    }
+
+
+def settings_request(report, timeout=1.0):
+    """Send one Out 2/3 to the first knob that answers; returns the reply dict.
+    Raises LookupError('no_knob') when no knob is there, TimeoutError when none answers (firmware before 1.3.0).
+    Opens its own handle, so it works next to the running agent (both get the reply)."""
+    paths = knob_paths()
+    if not paths:
+        raise LookupError("no_knob")
+    for d in paths:  # USB and Bluetooth can both be listed; a path that is listed but not connected fails or stays quiet
+        h = hid.device()
+        try:
+            h.open_path(d["path"])
+            h.write(report)
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                data = h.read(64, 100)
+                rep = parse_settings(data) if data else None
+                if rep is not None:
+                    return rep
+        except OSError:
+            pass
+        finally:
+            h.close()
+    raise TimeoutError("no_reply")
 
 
 def run():

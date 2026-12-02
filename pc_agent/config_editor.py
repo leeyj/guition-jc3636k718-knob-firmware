@@ -24,6 +24,7 @@ import webview  # noqa: E402  (after the ssl stand-in)
 
 import cfgcheck
 import draw
+import hid_log
 import i18n
 
 UI = paths.res("editor", "index.html")
@@ -122,6 +123,37 @@ class Api:
 
     def set_dirty(self, dirty):
         self.dirty = bool(dirty)
+
+    # ---- Knob (fw 1.3.0 settings channel): the values live on the knob, not in config.json ----
+    @staticmethod
+    def _knob_view(rep):
+        return {"ok": True, "result": rep["result"], "result_text": rep["result_text"], "fw": rep["fw"],
+                "order": rep["order"], "all": rep["all"], "rev_v": rep["rev_v"], "rev_h": rep["rev_h"],
+                "col_v": "#%06x" % rep["col_v"], "col_h": "#%06x" % rep["col_h"],
+                "names": {str(k): hid_log.mode_name(k) for k in rep["all"]}, "bt": hid_log.MODE_BT}
+
+    def _knob_call(self, report):
+        try:
+            rep = hid_log.settings_request(report)
+        except LookupError:
+            return {"ok": False, "error": "no_knob"}
+        except TimeoutError:
+            return {"ok": False, "error": "no_reply"}
+        if rep["format"] != hid_log.SET_FMT:
+            return {"ok": False, "error": "no_reply"}  # a newer knob format this window does not know
+        return self._knob_view(rep)
+
+    def knob_read(self):
+        return self._knob_call(hid_log.settings_out(hid_log.SET_READ))
+
+    def knob_write(self, s):
+        try:
+            report = hid_log.settings_out(hid_log.SET_WRITE, [int(k) for k in s["order"]], bool(s["rev_v"]),
+                                          bool(s["rev_h"]), int(s["col_v"].lstrip("#"), 16),
+                                          int(s["col_h"].lstrip("#"), 16))
+        except (KeyError, ValueError, TypeError, AttributeError) as e:
+            return {"ok": False, "error": str(e)}
+        return self._knob_call(report)
 
     def preview(self, cfg, set_index, sel):
         """PNG data URL of the radial menu for one set (same drawing as the agent)."""

@@ -453,6 +453,98 @@ async function renderPreview() {
   else { $("pv").removeAttribute("src"); $("pv-err").textContent = r.error; }
 }
 
+// ---------- Knob (fw 1.3.0 settings channel) ----------
+// The knob keeps these values; this window reads them when opened and writes only on 'Apply to knob'.
+// Only order / hidden modes / Scroll direction / Scroll colors can change. BT always stays (pairing needs it).
+const KNOB_DEFAULT = { col_v: "#3fbfb2", col_h: "#d9a23a" };
+let knob = null;           // {rows: [{kind, on}], bt, names, ...} from the last read
+
+function knobMsg(text, kind = "") {
+  const m = $("knob-msg");
+  m.textContent = text;
+  m.className = "knob-msg " + kind;
+}
+function knobLock(locked) {
+  $("knob-body").classList.toggle("locked", locked);
+  $("knob-body").querySelectorAll("input, button").forEach((e) => (e.disabled = locked));
+  $("knob-apply").disabled = locked;
+}
+function knobShow(r) {
+  const rows = r.order.map((k) => ({ kind: k, on: true }));
+  for (const k of r.all) if (!r.order.includes(k)) rows.push({ kind: k, on: false });
+  knob = { rows, bt: r.bt, names: r.names };
+  $("knob-fw").textContent = T("knob.fw", { v: r.fw });
+  $("knob-rev-v").checked = r.rev_v;
+  $("knob-rev-h").checked = r.rev_h;
+  $("knob-col-v").value = r.col_v;
+  $("knob-col-h").value = r.col_h;
+  knobLock(false);
+  renderKnobModes();
+}
+function knobError(r) {
+  knob = null;
+  $("knob-fw").textContent = "";
+  $("knob-modes").replaceChildren();
+  knobLock(true);
+  knobMsg(T(r.error === "no_knob" ? "knob.no_knob" : r.error === "no_reply" ? "knob.no_reply" : "knob.failed",
+    { error: r.error }), "bad");
+}
+function renderKnobModes() {
+  const list = $("knob-modes");
+  list.replaceChildren(...knob.rows.map((row, i) => {
+    const isBt = row.kind === knob.bt;
+    const chk = el("input", { type: "checkbox", title: isBt ? T("knob.bt_stays") : "" });
+    chk.checked = row.on;
+    chk.disabled = isBt;
+    chk.onchange = () => { row.on = chk.checked; knobDirty(); renderKnobModes(); };
+    const up = el("button", { class: "icon-only", text: "▲", title: T("editor.move_up"), onclick: () => knobMove(i, -1) });
+    const dn = el("button", { class: "icon-only", text: "▼", title: T("editor.move_down"), onclick: () => knobMove(i, 1) });
+    up.disabled = i === 0;
+    dn.disabled = i === knob.rows.length - 1;
+    return el("li", { class: row.on ? "" : "off" }, chk,
+      el("span", { class: "name", text: knob.names[String(row.kind)] || `Mode ${row.kind}` }),
+      isBt ? el("small", { class: "hint", text: T("knob.bt_stays") }) : null, up, dn);
+  }));
+}
+function knobMove(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= knob.rows.length) return;
+  [knob.rows[i], knob.rows[j]] = [knob.rows[j], knob.rows[i]];
+  knobDirty();
+  renderKnobModes();
+}
+function knobDirty() {
+  $("knob-status").textContent = T("knob.not_applied");
+  $("knob-status").className = "status";
+}
+async function knobRead() {
+  knobLock(true);
+  knobMsg(T("knob.reading"));
+  $("knob-status").textContent = "";
+  const r = await api.knob_read();
+  if (!r.ok) { knobError(r); return; }
+  knobMsg("");
+  knobShow(r);
+}
+async function knobApply() {
+  if (!knob) return;
+  const s = {
+    order: knob.rows.filter((row) => row.on).map((row) => row.kind),
+    rev_v: $("knob-rev-v").checked, rev_h: $("knob-rev-h").checked,
+    col_v: $("knob-col-v").value, col_h: $("knob-col-h").value,
+  };
+  knobLock(true);
+  const r = await api.knob_write(s);
+  if (!r.ok) { knobError(r); return; }
+  knobShow(r);  // the knob's answer = what it now has (on a refusal: unchanged values)
+  if (r.result === 0) { $("knob-status").textContent = T("knob.applied"); $("knob-status").className = "status ok"; }
+  else { $("knob-status").textContent = T("knob.rejected", { why: r.result_text }); $("knob-status").className = "status bad"; }
+}
+function openKnob() {
+  $("knob-dlg").showModal();
+  knobRead();
+}
+
 // ---------- load / save ----------
 function renderAll() {
   renderLang(); renderGlobal(); renderSets(); renderSetHead(); renderSlots(); previewSoon();
@@ -489,6 +581,12 @@ window.addEventListener("pywebviewready", async () => {
   $("btn-save").onclick = save;
   $("btn-reload").onclick = () => { if (!dirty || confirm(T("editor.ask_revert"))) load(); };
   $("btn-add-set").onclick = addSet;
+  $("btn-knob").onclick = openKnob;
+  $("knob-read").onclick = knobRead;
+  $("knob-close").onclick = () => $("knob-dlg").close();
+  $("knob-apply").onclick = knobApply;
+  $("knob-colors").onclick = () => { $("knob-col-v").value = KNOB_DEFAULT.col_v; $("knob-col-h").value = KNOB_DEFAULT.col_h; knobDirty(); };
+  for (const id of ["knob-rev-v", "knob-rev-h", "knob-col-v", "knob-col-h"]) $(id).addEventListener("input", knobDirty);
   $("btn-add-slot").onclick = addSlot;
   document.querySelector("[data-rec=hotkey]").onclick = (e) => toggleRec(e.currentTarget, $("g-hotkey"), true);
   document.addEventListener("keydown", (e) => {

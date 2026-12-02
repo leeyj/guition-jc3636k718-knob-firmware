@@ -73,6 +73,9 @@ class Dial:
                     if ev is None or ev[3] != hid_log.PROTO_VER:
                         continue
                     kind, delta, seq, _ = ev
+                    if kind == hid_log.EV_SETTINGS:  # fw 1.3.0 reply to the settings window - not a hand event
+                        last_seq = seq
+                        continue
                     if seq == last_seq:
                         continue
                     last_seq = seq

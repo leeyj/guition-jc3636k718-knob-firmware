@@ -11,7 +11,8 @@
  *     Long-press the screen = mode list (turn or swipe, tap anywhere to pick)
  *       PC volume: detent = volume key, tap = play/pause, speaker icon = mute
  *       Scroll:    detent = wheel notch (high-resolution wheel + acceleration), tap = vertical <-> horizontal,
- *                  bottom button = accel / fine. Swipe left = Media page: detent = next / previous track
+ *                  bottom button = accel / fine (+ direction button while no PC agent runs).
+ *                  Swipe left = Media page: detent = next / previous track
  *       Timer:     turn = minutes, tap = start/pause, LED ring = remaining time
  *       Toy:       nothing is sent - click sounds, flick and let go = spinning top
  *       BT:        turn = browse slots, tap = connect / pair, trash = forget
@@ -33,7 +34,9 @@
  *   - No OTA, no listening ports. Firmware is flashed over USB only.
  *     Wi-Fi is compiled in only with KNOB_WIFI 1, and then only makes outgoing requests
  *   - Data from the network or the PC never produces input (the HTTP task only updates on-screen values;
- *     vendor HID output reports only mark "agent alive")
+ *     vendor HID output reports mark "agent alive", and the fixed-format settings report (1.3.0) can change
+ *     only the mode order / hidden modes / Scroll direction / Scroll colours - checked, never keys or actions,
+ *     and BT cannot be hidden)
  *   - No HID keyboard, on USB or Bluetooth. The mouse only sends wheel / pan (x, y and buttons are always 0)
  *   - Radial sends events, not keys - the PC agent maps them to the shortcuts you configured
  *   - Bluetooth: a new device can pair only inside a 60 s window you open on the knob, with numeric
@@ -42,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.2.11"
+#define FW_VERSION "1.3.0"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -187,6 +190,7 @@ static esp_lcd_panel_handle_t panel = NULL;
 static esp_lcd_panel_io_handle_t lcd_io = NULL;   // kept for the sleep-in command
 static lv_display_t *disp = NULL;
 static lv_obj_t *arc, *icon, *target, *bat_lbl, *mute_btn, *tlabel, *accel_btn, *accel_lbl, *page_dot[2];
+static lv_obj_t *dir_btn, *dir_lbl;                // Scroll direction button (only while no PC agent is alive)
 static lv_obj_t *bt_status, *forget_btn;          // BT mode: slot status line, forget button
 static lv_obj_t *menu = NULL, *menu_items[N_MODES];
 static lv_timer_t *menu_timer = NULL;
@@ -243,8 +247,9 @@ static WheelHID Wheel;
 static USBHIDVendor AgentHID(AGENT_REPORT_SIZE);
 static Preferences prefs;
 
-// Current mode (NVS "knob": mode = ModeKind, axis_h, accel, scr_media)
+// Current mode (NVS "knob": mode = ModeKind, axis_h, accel, scr_media; 1.3.0: order, rev_v, rev_h, col_v, col_h)
 static int cur_mode = 0;                      // index into MODES[]
+static void settings_log(const char *what);  // 1.3.0, defined before setup()
 static bool scroll_media = false;             // Scroll mode page: false = scroll, true = Media (track skip)
 static ModeKind cur_kind() {                  // what the knob does right now (Scroll has two pages)
   ModeKind k = MODES[cur_mode].kind;
@@ -252,6 +257,22 @@ static ModeKind cur_kind() {                  // what the knob does right now (S
   return k;
 }
 static bool scroll_h = false;                 // scroll axis: false = vertical, true = horizontal
+// 1.3.0 settings (NVS order / rev_v / rev_h / col_v / col_h; the knob is the owner, a PC tool only reads and writes them)
+static_assert(N_MODES <= SET_MAX_MODES, "settings report holds 16 modes");
+static uint8_t mode_order[N_MODES];           // visible list, top to bottom = MODES[] indexes
+static int n_visible = N_MODES;
+static bool rev_v = false, rev_h = false;     // Scroll: clockwise = up / left instead of down / right
+static uint32_t col_v = RING_SCROLL_V_FLASH, col_h = RING_SCROLL_H_FLASH;
+static int mode_pos(int m) {                  // place in the visible list, -1 = hidden
+  for (int p = 0; p < n_visible; p++) if (mode_order[p] == m) return p;
+  return -1;
+}
+static uint32_t scroll_main(bool h) {         // dark ring color from the accent (default accents keep their own pair)
+  uint32_t c = h ? col_h : col_v;
+  if (!h && c == RING_SCROLL_V_FLASH) return RING_SCROLL_V_MAIN;
+  if (h && c == RING_SCROLL_H_FLASH) return RING_SCROLL_H_MAIN;
+  return ((((c >> 16) & 255) * SCROLL_MAIN_PCT / 100) << 16) | ((((c >> 8) & 255) * SCROLL_MAIN_PCT / 100) << 8) | ((c & 255) * SCROLL_MAIN_PCT / 100);
+}
 static bool scroll_accel = true;              // scroll acceleration on (bottom button "accel" / "fine")
 static bool usb_ok_now = false;
 static volatile bool usb_suspended = false;   // USB events (cable out / PC asleep = SUSPEND)
@@ -700,6 +721,10 @@ static const uint8_t BT_ZERO63[AGENT_REPORT_SIZE] = {};
 // passing millis() from the host task could be 1 ms ahead of the loop's millis(), the subtraction wrapped and
 // "agent gone" flickered (fixed in 1.2.4)
 static volatile uint32_t bt_agent_out_n = 0;
+// 1.3.0 settings Out (b0 2/3) over BLE: host copies the report here, loop takes it (a count, not a time stamp)
+static portMUX_TYPE bt_set_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t bt_set_buf[AGENT_REPORT_SIZE];
+static volatile uint32_t bt_set_n = 0;
 static uint8_t bt_proto = 1;                                  // Protocol Mode: 1 = Report
 static uint8_t bt_bat_level = 100;
 static const uint8_t BT_HID_INFO[4] = {0x11, 0x01, 0x00, 0x02};   // bcdHID 1.11, country 0, flags NormallyConnectable
@@ -737,9 +762,22 @@ static int bt_gatt_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_c
   }
   if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
     if (k == A_PROTO && OS_MBUF_PKTLEN(ctxt->om) >= 1) os_mbuf_copydata(ctxt->om, 0, 1, &bt_proto);
-    // Radial Out = "agent alive": counted only from the selected slot's host on the current encrypted link
-    // (content ignored). Feature writes are accepted and dropped
-    if (k == A_REP_AG_OUT && bt_ready && conn == bt_conn) bt_agent_out_n = bt_agent_out_n + 1;   // only the host task writes it
+    // Radial Out = "agent alive": counted only from the selected slot's host on the current encrypted link.
+    // 1.3.0: byte0 2/3 = settings -> copied for the loop (checked there). Feature writes are accepted and dropped
+    if (k == A_REP_AG_OUT && bt_ready && conn == bt_conn) {
+      bt_agent_out_n = bt_agent_out_n + 1;                    // only the host task writes it
+      uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+      uint8_t b0 = 0;
+      if (len >= 1) os_mbuf_copydata(ctxt->om, 0, 1, &b0);
+      if (b0 == SET_OUT_READ || b0 == SET_OUT_WRITE) {        // settings: keep a copy, checked in loop (short reports = zero padded -> checksum fails)
+        uint8_t tmp[AGENT_REPORT_SIZE] = {};
+        os_mbuf_copydata(ctxt->om, 0, len < sizeof tmp ? len : sizeof tmp, tmp);
+        portENTER_CRITICAL(&bt_set_mux);
+        memcpy(bt_set_buf, tmp, sizeof tmp);
+        bt_set_n = bt_set_n + 1;
+        portEXIT_CRITICAL(&bt_set_mux);
+      }
+    }
     return 0;                                    // Control Point (suspend / exit suspend): accepted and ignored
   }
   return BLE_ATT_ERR_UNLIKELY;
@@ -1152,6 +1190,7 @@ static bool scroll_send(int steps) {
   if (!usb && !bt_ready) return false;
   static float frac = 0;
   static int last_dir = 0;
+  if (scroll_h ? rev_h : rev_v) steps = -steps;        // 1.3.0 user direction (the ring flash keeps the hand's side)
   int dir = steps > 0 ? 1 : -1, n = steps * dir;
   if (dir != last_dir) { frac = 0; last_dir = dir; }
   bool hi = usb && Wheel.hires(scroll_h);
@@ -1234,7 +1273,7 @@ static uint32_t mode_color(int m) {
   if (k == MODE_AGENT) return RING_AGENT_FLASH;
   if (k == MODE_HTTP) return RING_HTTP_FLASH;
   if (scroll_media) return RING_MEDIA_FLASH;
-  return scroll_h ? RING_SCROLL_H_FLASH : RING_SCROLL_V_FLASH;
+  return scroll_h ? col_h : col_v;
 }
 
 static uint32_t scale_rgb(uint32_t rgb, int pct) {
@@ -1293,7 +1332,7 @@ static void led_tick() {
     }
   } else if (led_anim && !timer_mode) {                              // turn flash (timer mode shows remaining LEDs instead)
     float f = 1.0f - (float)(now - led_flash_t0) / LED_FADE_MS;      // ease-out
-    uint32_t c = toy_mode ? (toy_last_dir < 0 ? TOY_LEFT_COL : TOY_RIGHT_COL) : mode_color(menu ? menu_sel : cur_mode);
+    uint32_t c = toy_mode ? (toy_last_dir < 0 ? TOY_LEFT_COL : TOY_RIGHT_COL) : mode_color(menu ? mode_order[menu_sel] : cur_mode);
     led_fill(scale_rgb(c, LED_DIM_PCT + (int)((LED_FLASH_PCT - LED_DIM_PCT) * f * f)));
   } else if (timer_st == T_DONE) {                                   // timer done: blink
     led_fill((now / 400) % 2 ? scale_rgb(RING_TIMER_FLASH, LED_FLASH_PCT) : 0);
@@ -1303,7 +1342,7 @@ static void led_tick() {
     int pct = timer_st == T_RUN ? TIMER_LED_PCT : TIMER_LED_PCT / 2;
     for (int i = 0; i < LED_N; i++) led_cols[i] = i < lit ? scale_rgb(RING_TIMER_FLASH, pct) : 0;
   } else {
-    led_fill(scale_rgb(mode_color(menu ? menu_sel : cur_mode), LED_DIM_PCT));
+    led_fill(scale_rgb(mode_color(menu ? mode_order[menu_sel] : cur_mode), LED_DIM_PCT));
   }
   led_push();
 }
@@ -1338,9 +1377,9 @@ static void apply_mode() {
   bool pc = kind == MODE_PC_VOLUME, timer = kind == MODE_TIMER, net = kind == MODE_HTTP, toy = kind == MODE_TOY;
   bool bt = kind == MODE_BT, media = kind == MODE_MEDIA, agent = kind == MODE_AGENT;
   uint32_t mc = pc ? RING_PC_MAIN  : timer ? RING_TIMER_MAIN  : net ? RING_HTTP_MAIN  : toy ? RING_TOY_MAIN  : bt ? RING_BT_MAIN
-              : media ? RING_MEDIA_MAIN  : agent ? RING_AGENT_MAIN  : scroll_h ? RING_SCROLL_H_MAIN  : RING_SCROLL_V_MAIN;
+              : media ? RING_MEDIA_MAIN  : agent ? RING_AGENT_MAIN  : scroll_main(scroll_h);
   uint32_t fc = pc ? RING_PC_FLASH : timer ? RING_TIMER_FLASH : net ? RING_HTTP_FLASH : toy ? RING_TOY_FLASH : bt ? RING_BT_FLASH
-              : media ? RING_MEDIA_FLASH : agent ? RING_AGENT_FLASH : scroll_h ? RING_SCROLL_H_FLASH : RING_SCROLL_V_FLASH;
+              : media ? RING_MEDIA_FLASH : agent ? RING_AGENT_FLASH : scroll_h ? col_h : col_v;
   lv_obj_set_style_arc_color(arc, lv_color_hex(mc), LV_PART_MAIN);
   lv_obj_set_style_arc_color(arc, lv_color_hex(fc), LV_PART_INDICATOR);
 
@@ -1430,6 +1469,17 @@ static void apply_mode() {
   } else {
     lv_obj_add_flag(accel_btn, LV_OBJ_FLAG_HIDDEN);
   }
+  // 1.3.0 direction button: only while no PC agent is alive (the loop redraws when that changes)
+  bool show_dir = kind == MODE_SCROLL && !agent_alive();
+  lv_obj_align(accel_btn, LV_ALIGN_CENTER, show_dir ? -50 : 0, 95);
+  if (show_dir) {
+    bool r = scroll_h ? rev_h : rev_v;
+    lv_label_set_text(dir_lbl, scroll_h ? (r ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT) : (r ? LV_SYMBOL_UP : LV_SYMBOL_DOWN));
+    lv_obj_set_style_text_color(dir_lbl, lv_color_hex(fc), 0);
+    lv_obj_remove_flag(dir_btn, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(dir_btn, LV_OBJ_FLAG_HIDDEN);
+  }
 }
 
 // Timer remaining mm:ss (dim when paused)
@@ -1459,8 +1509,9 @@ static void save_mode() {
 }
 
 // ---------- Mode list (long press) ----------
+// 1.3.0: menu_sel / menu_items = place in the visible list (mode_order), cur_mode stays a MODES[] index
 static void menu_render() {
-  for (int i = 0; i < N_MODES; i++) {
+  for (int i = 0; i < n_visible; i++) {
     bool s = i == menu_sel;
     lv_obj_set_style_text_color(menu_items[i], s ? lv_color_white() : lv_color_hex(0x5a5a5a), 0);
     lv_obj_set_style_bg_opa(menu_items[i], s ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
@@ -1472,8 +1523,8 @@ static void menu_close(bool apply) {
   if (menu_timer) { lv_timer_delete(menu_timer); menu_timer = NULL; }
   lv_obj_delete_async(menu);                 // may be called from the menu's own event
   menu = NULL;
-  if (apply && menu_sel != cur_mode) {
-    cur_mode = menu_sel;
+  if (apply && mode_order[menu_sel] != cur_mode) {
+    cur_mode = mode_order[menu_sel];
     save_mode();
   }
   apply_mode();
@@ -1489,12 +1540,12 @@ static void menu_timeout_cb(lv_timer_t *t) {
 static void menu_move(int delta) {
   int s = menu_sel + delta;
   int was = menu_sel;
-  menu_sel = s < 0 ? 0 : s >= N_MODES ? N_MODES - 1 : s;
+  menu_sel = s < 0 ? 0 : s >= n_visible ? n_visible - 1 : s;
   menu_render();
   if (menu_timer) lv_timer_reset(menu_timer);
   if (menu_sel == was && delta) haptic_fx(HAP_END, true);   // past the first/last item = end-stop bump
   else haptic_fx(HAP_MENU);
-  DLog.printf("[mode] select %s\n", MODES[menu_sel].name);
+  DLog.printf("[mode] select %s\n", MODES[mode_order[menu_sel]].name);
 }
 
 // Swipe up = next item, swipe down = previous item
@@ -1530,16 +1581,16 @@ static void menu_open() {
   lv_obj_align(t, LV_ALIGN_CENTER, 0, -140);
 
   // Spacing: 42 px for up to 6 items (+-105 px); 7 items (HTTP on) pack to 36 px (+-108 px)
-  const int half = N_MODES <= 6 ? 21 : 18;
-  for (int i = 0; i < N_MODES; i++) {
+  const int half = n_visible <= 6 ? 21 : 18;
+  for (int i = 0; i < n_visible; i++) {
     lv_obj_t *l = lv_label_create(menu);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_24, 0);
     lv_obj_set_style_bg_color(l, lv_color_hex(0x262626), 0);
     lv_obj_set_style_radius(l, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_pad_hor(l, 22, 0);
-    lv_obj_set_style_pad_ver(l, N_MODES <= 6 ? 7 : 5, 0);
-    lv_label_set_text(l, MODES[i].name);
-    lv_obj_align(l, LV_ALIGN_CENTER, 0, (int32_t)((i * 2 - (N_MODES - 1)) * half));
+    lv_obj_set_style_pad_ver(l, n_visible <= 6 ? 7 : 5, 0);
+    lv_label_set_text(l, MODES[mode_order[i]].name);
+    lv_obj_align(l, LV_ALIGN_CENTER, 0, (int32_t)((i * 2 - (n_visible - 1)) * half));
     lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);   // display only - taps go to menu_tap_cb (confirm)
     menu_items[i] = l;
   }
@@ -1556,7 +1607,8 @@ static void menu_open() {
   lv_label_set_text_fmt(v, "v" FW_VERSION "  %s", volt_note);
   lv_obj_align(v, LV_ALIGN_CENTER, 0, 154);
 
-  menu_sel = cur_mode;
+  menu_sel = mode_pos(cur_mode);
+  if (menu_sel < 0) menu_sel = 0;
   menu_render();
   menu_timer = lv_timer_create(menu_timeout_cb, MODE_MENU_IDLE_MS, NULL);
   lv_timer_set_repeat_count(menu_timer, 1);
@@ -1846,9 +1898,9 @@ static void scr_gesture_cb(lv_event_t *e) {
 }
 
 // ---------- Double tap: Scroll (first page) <-> Radial ----------
-// Found by kind, not by list position, so the list order does not matter
+// Found by kind, not by list position, so the list order does not matter. A hidden mode counts as missing (1.3.0)
 static int mode_index(ModeKind k) {
-  for (int i = 0; i < N_MODES; i++) if (MODES[i].kind == k) return i;
+  for (int i = 0; i < N_MODES; i++) if (MODES[i].kind == k) return mode_pos(i) >= 0 ? i : -1;
   return -1;
 }
 static void mode_jump(ModeKind to) {
@@ -1902,7 +1954,7 @@ static void tap_cb(lv_event_t *e) {
   } else if (kind == MODE_BT) {
     bt_tap();
   } else if (kind == MODE_AGENT) {             // "turn to choose, then tap", so no tap_during_knob here
-    if (dtap_second()) {                       // double tap = go to Scroll. The second tap is not sent to the agent
+    if (mode_index(MODE_SCROLL) >= 0 && dtap_second()) {   // double tap = go to Scroll (not sent). Scroll hidden: every tap goes to the agent
       mode_jump(MODE_SCROLL);
       return;
     }
@@ -1922,6 +1974,10 @@ static void tap_cb(lv_event_t *e) {
     portEXIT_CRITICAL(&http_mux);
 #endif
   } else {                                     // Scroll first page: single tap = axis switch (after DOUBLE_TAP_MS), double = Radial
+    if (mode_index(MODE_AGENT) < 0) {          // Radial hidden: no double tap, switch the axis at once
+      scroll_axis_toggle();
+      return;
+    }
     if (dtap_second()) {
       if (dtap_timer) { lv_timer_delete(dtap_timer); dtap_timer = NULL; }
       mode_jump(MODE_AGENT);
@@ -1953,6 +2009,19 @@ static void accel_cb(lv_event_t *e) {
   apply_mode();
   ring_flash(0);
   DLog.printf("[mode] scroll accel %s\n", scroll_accel ? "on" : "off");
+}
+
+// 1.3.0 Scroll direction button (shown only while no PC agent is alive; with the agent, the pc_agent settings window ('Knob') edits the same NVS value)
+static void dir_cb(lv_event_t *e) {
+  lv_event_stop_bubbling(e);                 // not the screen tap (axis switch)
+  if (tap_during_knob("dir")) return;
+  if (tap_clears_alert()) return;
+  bool &r = scroll_h ? rev_h : rev_v;
+  r = !r;
+  prefs.putBool(scroll_h ? "rev_h" : "rev_v", r);
+  apply_mode();
+  ring_flash(0);
+  DLog.printf("[mode] scroll %s direction %s\n", scroll_h ? "H" : "V", r ? "reversed" : "normal");
 }
 
 // ---------- Idle face: the cat ----------
@@ -2279,7 +2348,7 @@ static void power_loop() {
   }
 #endif
 
-  // Serial commands (README "Serial commands"): z = sleep now, l / L = RAM log (last 32 KB / all),
+  // Serial commands (README "Serial commands"): z = sleep now, l / L = RAM log (last 32 KB / all), o = settings,
   // u = pretend USB is off (try the BLE path), b = start BLE now, m = memory, h = BLE report handles,
   // s = screenshot (tools/screenshot.py)
   bool force = false;
@@ -2290,6 +2359,7 @@ static void power_loop() {
     else if (c == 'v') bat_curve_dump();        // discharge curve log as CSV
     else if (c == 'b') { if (!bt_up) bt_inited = false; bt_init(); }   // retry if it failed
     else if (c == 'k') bt_store_dump();         // BLE bond / CCCD store (1.2.10)
+    else if (c == 'o') settings_log("now");     // order / direction / colours (1.3.0)
     else if (c == 'l') DLog.dump(false);
     else if (c == 'L') DLog.dump(true);
     else if (c == 'u') { usb_fake_off = !usb_fake_off; DLog.printf("[usb] fake off %d\n", (int)usb_fake_off); }
@@ -2383,6 +2453,19 @@ static void ui_build() {
   lv_obj_set_style_text_font(accel_lbl, &lv_font_montserrat_24, 0);
   lv_label_set_text(accel_lbl, "accel");
   lv_obj_center(accel_lbl);
+  // Direction button (1.3.0): right of accel (accel moves left while it shows). Label = where clockwise goes
+  dir_btn = lv_obj_create(scr);
+  lv_obj_remove_style_all(dir_btn);
+  lv_obj_set_size(dir_btn, 90, 70);
+  lv_obj_align(dir_btn, LV_ALIGN_CENTER, 50, 95);
+  lv_obj_add_flag(dir_btn, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(dir_btn, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_event_cb(dir_btn, dir_cb, LV_EVENT_SHORT_CLICKED, NULL);
+  lv_obj_add_event_cb(dir_btn, long_cb, LV_EVENT_LONG_PRESSED, NULL);
+  dir_lbl = lv_label_create(dir_btn);
+  lv_obj_set_style_text_font(dir_lbl, &lv_font_montserrat_24, 0);
+  lv_label_set_text(dir_lbl, LV_SYMBOL_DOWN);
+  lv_obj_center(dir_lbl);
 
   // BT mode: slot status line (below the icon), forget button (mute button's place, paired slots only)
   bt_status = lv_label_create(scr);
@@ -2422,6 +2505,136 @@ static void ui_build() {
   apply_mode();
 }
 
+// ---------- 1.3.0 settings channel (PC -> knob: order / hide / Scroll direction / Scroll colors) ----------
+// The knob's NVS is the owner. A PC tool reads (Out 2) and writes (Out 3); everything is checked here, loop task only.
+// Never touches keys or actions, and BT can't be hidden (it is the only way to pair again).
+static uint8_t set_sum(const uint8_t *r) {
+  uint8_t s = 0;
+  for (int i = 0; i < SET_OFF_SUM; i++) s += r[i];
+  return s;
+}
+
+static int set_mode_of_kind(uint8_t k) {
+  for (int i = 0; i < N_MODES; i++) if (MODES[i].kind == k) return i;
+  return -1;
+}
+
+// kinds[n] -> MODES[] indexes. Returns SET_OK or the reason
+static int set_check_order(const uint8_t *kinds, int n, uint8_t *out) {
+  if (n < 1 || n > N_MODES) return SET_E_COUNT;
+  bool seen[N_MODES] = {}, bt = false;
+  for (int p = 0; p < n; p++) {
+    int m = set_mode_of_kind(kinds[p]);
+    if (m < 0) return SET_E_KIND;
+    if (seen[m]) return SET_E_DUP;
+    seen[m] = true;
+    if (MODES[m].kind == MODE_BT) bt = true;
+    out[p] = (uint8_t)m;
+  }
+  return bt ? SET_OK : SET_E_BT;
+}
+
+static void set_put_rgb(uint8_t *p, uint32_t c) { p[0] = c >> 16; p[1] = c >> 8; p[2] = c; }
+static uint32_t set_get_rgb(const uint8_t *p) { return ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2]; }
+
+static void settings_log(const char *what) {
+  char s[80] = "";
+  for (int p = 0; p < n_visible; p++) { strlcat(s, MODES[mode_order[p]].name, sizeof s); if (p + 1 < n_visible) strlcat(s, ",", sizeof s); }
+  DLog.printf("[set] %s: order %s  rev V %d H %d  col V %06lx H %06lx\n", what, s, (int)rev_v, (int)rev_h,
+              (unsigned long)col_v, (unsigned long)col_h);
+}
+
+// setup: NVS -> state (a bad stored list falls back to all modes in MODES[] order)
+static void settings_load() {
+  for (int i = 0; i < N_MODES; i++) mode_order[i] = i;
+  n_visible = N_MODES;
+  if (prefs.isKey("order")) {
+    uint8_t kinds[SET_MAX_MODES], ord[N_MODES];
+    size_t n = prefs.getBytes("order", kinds, sizeof kinds);
+    int rc = set_check_order(kinds, (int)n, ord);
+    if (rc == SET_OK) { memcpy(mode_order, ord, n); n_visible = (int)n; }
+    else DLog.printf("[set] stored order rejected (%d) -> all modes\n", rc);
+  }
+  rev_v = prefs.getBool("rev_v", false);
+  rev_h = prefs.getBool("rev_h", false);
+  col_v = prefs.getUInt("col_v", RING_SCROLL_V_FLASH) & 0xFFFFFF;
+  col_h = prefs.getUInt("col_h", RING_SCROLL_H_FLASH) & 0xFFFFFF;
+  if (mode_pos(cur_mode) < 0) cur_mode = mode_order[0];   // remembered mode was hidden
+  settings_log("load");
+}
+
+// reply = current values (after a write: the new ones). Sent back on the path the request came in
+static void settings_reply(uint8_t result, bool ble) {
+  uint8_t r[AGENT_REPORT_SIZE] = {AGENT_EV_SETTINGS, result, (uint8_t)(agent_seq + 1), AGENT_PROTO_VER};
+  r[SET_OFF_BODY] = SET_FMT_VER;
+  r[SET_OFF_REV] = (rev_v ? SET_REV_V : 0) | (rev_h ? SET_REV_H : 0);
+  r[SET_OFF_N] = (uint8_t)n_visible;
+  for (int p = 0; p < n_visible; p++) r[SET_OFF_KINDS + p] = MODES[mode_order[p]].kind;
+  set_put_rgb(r + SET_OFF_COL_V, col_v);
+  set_put_rgb(r + SET_OFF_COL_H, col_h);
+  r[SET_OFF_NALL] = N_MODES;
+  for (int i = 0; i < N_MODES; i++) r[SET_OFF_ALL + i] = MODES[i].kind;
+  strncpy((char *)r + SET_OFF_FW, FW_VERSION, SET_FW_LEN);
+  r[SET_OFF_SUM] = set_sum(r);
+  bool ok = ble ? bt_notify(bt_h_agent, bt_v_agent, r, sizeof r) : (usb_live() && AgentHID.write(r, sizeof r) == sizeof r);
+  if (ok) agent_seq++;
+  DLog.printf("[set] reply %u via %s %s\n", result, ble ? "ble" : "usb", ok ? "sent" : "failed");
+}
+
+// one Out 2/3 report. false = header wrong (USB: the caller drops the rest of the queue to find the next report start)
+static bool settings_handle(const uint8_t *r, bool ble) {
+  if (r[1] != SET_MAGIC0 || r[2] != SET_MAGIC1 || set_sum(r) != r[SET_OFF_SUM]) {
+    DLog.printf("[set] bad header via %s (%02x %02x %02x sum %02x/%02x)\n", ble ? "ble" : "usb", r[0], r[1], r[2], r[SET_OFF_SUM], set_sum(r));
+    settings_reply(SET_E_HEADER, ble);
+    return false;
+  }
+  if (r[0] == SET_OUT_READ) {
+    DLog.printf("[set] read via %s\n", ble ? "ble" : "usb");
+    settings_reply(SET_OK, ble);
+    return true;
+  }
+  int rc = SET_OK;
+  uint8_t ord[N_MODES];
+  uint8_t rev = r[SET_OFF_REV];
+  if (r[SET_OFF_BODY] != SET_FMT_VER) rc = SET_E_FMT;
+  else if (rev & ~(SET_REV_V | SET_REV_H)) rc = SET_E_BITS;
+  else rc = set_check_order(r + SET_OFF_KINDS, r[SET_OFF_N], ord);
+  if (rc != SET_OK) {
+    DLog.printf("[set] write rejected (%d) via %s - nothing changed\n", rc, ble ? "ble" : "usb");
+    settings_reply((uint8_t)rc, ble);
+    return true;
+  }
+  int n = r[SET_OFF_N];
+  bool nv = (rev & SET_REV_V) != 0, nh = (rev & SET_REV_H) != 0;
+  uint32_t cv = set_get_rgb(r + SET_OFF_COL_V), ch = set_get_rgb(r + SET_OFF_COL_H);
+  bool order_changed = n != n_visible || memcmp(ord, mode_order, n);
+  int writes = 0;                                   // NVS only for values that really change
+  if (order_changed) {
+    uint8_t kinds[SET_MAX_MODES];
+    for (int p = 0; p < n; p++) kinds[p] = MODES[ord[p]].kind;
+    prefs.putBytes("order", kinds, n);
+    memcpy(mode_order, ord, n);
+    n_visible = n;
+    writes++;
+  }
+  if (nv != rev_v) { rev_v = nv; prefs.putBool("rev_v", nv); writes++; }
+  if (nh != rev_h) { rev_h = nh; prefs.putBool("rev_h", nh); writes++; }
+  if (cv != col_v) { col_v = cv; prefs.putUInt("col_v", cv); writes++; }
+  if (ch != col_h) { col_h = ch; prefs.putUInt("col_h", ch); writes++; }
+  if (writes) {
+    if (menu) menu_close(false);                    // the open list was built from the old order
+    if (mode_pos(cur_mode) < 0) {                   // current mode hidden -> first visible
+      cur_mode = mode_order[0];
+      save_mode();
+    }
+    apply_mode();
+    led_flash();
+  }
+  settings_log(writes ? "write" : "write (no change)");
+  settings_reply(SET_OK, ble);
+  return true;
+}
+
 void setup() {
   DLog.begin();                                  // RAM log first (every later line is kept)
   esp_sleep_wakeup_cause_t wake = esp_sleep_get_wakeup_cause();
@@ -2432,6 +2645,7 @@ void setup() {
   uint8_t saved = prefs.getUChar("mode", MODE_PC_VOLUME);       // a ModeKind (1.1.0 stored the list index - same numbers then)
   cur_mode = 0;
   for (int i = 0; i < N_MODES; i++) if (MODES[i].kind == saved) cur_mode = i;
+  settings_load();                               // 1.3.0 order / direction / colours (a hidden mode falls to the first visible)
   scroll_h = prefs.getBool("axis_h", false);
   scroll_accel = prefs.getBool("accel", true);
   scroll_media = prefs.getBool("scr_media", false);
@@ -2440,6 +2654,8 @@ void setup() {
 
   Consumer.begin();
   Wheel.begin();
+  // Out arrives as a byte queue (core USBHIDVendor::_onOutput, no report borders) -> room for 8 reports, read 63 at a time
+  AgentHID.setRxBufferSize(AGENT_REPORT_SIZE * 8);   // before begin() (begin only sets 256 when none is set)
   AgentHID.begin();
   USB.onEvent(usb_event_cb);
   USB.productName("Desk Knob");
@@ -2710,16 +2926,37 @@ void loop() {
   static int last_feat = -1;
   if (Wheel.feat != last_feat) { last_feat = Wheel.feat; DLog.printf("[wheel] hires feature 0x%02x (V %d, H %d)\n", last_feat, Wheel.hires(false), Wheel.hires(true)); }
 
-  // Radial: an output report from the PC = "agent alive". The content is never parsed - only the arrival time is kept,
-  // and the only effect is the mode name colour
+  // Radial: any output report from the PC = "agent alive" (only the arrival time is kept; effect = mode name colour).
+  // 1.3.0: byte0 2/3 = settings channel (settings_handle checks everything). USB Out is a byte queue: take whole
+  // 63-byte reports; a first byte that is none of 1/2/3 (or a bad settings header) = out of step after an overflow
+  // -> drop the queue, the next report starts clean
   {
-    uint8_t junk[16];
+    uint8_t r[AGENT_REPORT_SIZE];
     bool got_any = false;
-    while ((int)AgentHID.read(junk, sizeof junk) > 0) got_any = true;
+    while (AgentHID.available() >= AGENT_REPORT_SIZE) {
+      AgentHID.read(r, sizeof r);
+      got_any = true;
+      bool in_step = r[0] == SET_OUT_ALIVE;
+      if (r[0] == SET_OUT_READ || r[0] == SET_OUT_WRITE) in_step = settings_handle(r, false);
+      if (!in_step) {
+        int dropped = 0;
+        while (AgentHID.read() >= 0) dropped++;
+        DLog.printf("[set] usb out out of step (b0 %02x) - dropped %d bytes\n", r[0], dropped);
+      }
+    }
     if (got_any) agent_seen_t = millis();
     static uint32_t bt_out_seen = 0;            // Out over BLE means the same
     uint32_t bo = bt_agent_out_n;
     if (bo != bt_out_seen) { bt_out_seen = bo; agent_seen_t = millis(); }
+    static uint32_t bt_set_seen = 0;            // 1.3.0 settings over BLE (copied by the host task)
+    uint32_t bs = bt_set_n;
+    if (bs != bt_set_seen) {
+      bt_set_seen = bs;
+      portENTER_CRITICAL(&bt_set_mux);
+      memcpy(r, bt_set_buf, sizeof r);
+      portEXIT_CRITICAL(&bt_set_mux);
+      settings_handle(r, true);
+    }
     static bool was_alive = false;
     bool alive = agent_alive();
     if (alive != was_alive) {

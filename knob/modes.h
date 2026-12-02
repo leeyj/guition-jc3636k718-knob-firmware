@@ -124,9 +124,49 @@ static const int N_MODES = sizeof(MODES) / sizeof(MODES[0]);
 #define AGENT_EV_TAP        2           // delta = 0
 #define AGENT_EV_SWIPE      3           // delta = +1 finger moved left (next set), -1 right (previous set). The agent picks the set
 #define AGENT_EV_SWIPE_V    4           // vertical swipe: delta = +1 finger moved up, -1 down. Meaning is the agent's (down = one step back, up = close all)
+#define AGENT_EV_SETTINGS   5           // 1.3.0: settings reply (only after an Out 2/3, so older agents never get it)
 // "Agent alive": the PC agent sends an output report every second. Nothing for this long -> grey "Radial (no agent)".
 // The knob never looks at the content - it only notes that something arrived (screen colour only, no input is made from it)
+// 1.3.0: an Out whose byte0 is 2 or 3 is the settings channel below (order / hide / Scroll direction / colours - never input or actions)
 #define AGENT_ALIVE_MS      3000
+
+// Settings channel (1.3.0). Same 63-byte report ID 6, USB and BLE.
+// What a PC program can change = mode order / hidden modes / Scroll direction / Scroll colors. Never keys or actions; BT can't be hidden.
+//   Out b0: 1 = agent alive (content ignored, as before) . 2 = read settings . 3 = write settings
+//   Out 2/3: b1 b2 = 'K' 'S' . b3 0 . b4.. body (Out 3 only) . b62 = sum of b0..b61 (low 8 bits)
+//   body (b4..b28): fmt ver . rev bits (bit0 vertical, bit1 horizontal) . n . kinds[16] (ModeKind, first n used) . RGB vertical . RGB horizontal
+//   In reply: b0 5 . b1 result . b2 seq . b3 AGENT_PROTO_VER . b4.. body (current values) . b29 n_all . b30.. kinds of this firmware [16]
+//             . b46.. fw version text [12, NUL padded] . b62 checksum (same rule)
+#define SET_MAGIC0          'K'
+#define SET_MAGIC1          'S'
+#define SET_FMT_VER         1
+#define SET_OUT_ALIVE       1
+#define SET_OUT_READ        2
+#define SET_OUT_WRITE       3
+#define SET_MAX_MODES       16
+#define SET_OFF_BODY        4           // fmt ver
+#define SET_OFF_REV         5
+#define SET_OFF_N           6
+#define SET_OFF_KINDS       7
+#define SET_OFF_COL_V       (SET_OFF_KINDS + SET_MAX_MODES)   // 23
+#define SET_OFF_COL_H       (SET_OFF_COL_V + 3)               // 26
+#define SET_OFF_NALL        29
+#define SET_OFF_ALL         30
+#define SET_OFF_FW          (SET_OFF_ALL + SET_MAX_MODES)     // 46
+#define SET_FW_LEN          12
+#define SET_OFF_SUM         62
+#define SET_REV_V           1
+#define SET_REV_H           2
+// result codes (b1). On anything but 0 nothing is changed and the reply carries the current values
+#define SET_OK              0
+#define SET_E_FMT           1           // unknown body format version
+#define SET_E_COUNT         2           // n = 0 or more than this firmware has
+#define SET_E_KIND          3           // kind not in this firmware
+#define SET_E_DUP           4           // same kind twice
+#define SET_E_BT            5           // BT left out (could never pair again)
+#define SET_E_BITS          6           // unused rev bits set
+#define SET_E_HEADER        7           // magic or checksum wrong
+#define SCROLL_MAIN_PCT     24          // dark ring color = accent x this % (default pairs keep their hand-picked MAIN)
 
 // Bluetooth (BLE HID): same input as USB - Consumer Control + wheel only (no keyboard, no pointer movement).
 // Slots = fixed names chosen when pairing (names are not read from the host). Max = CONFIG_BT_NIMBLE_MAX_BONDS (3).

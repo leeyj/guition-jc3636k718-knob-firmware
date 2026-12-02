@@ -9,6 +9,48 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.3.0 + PC agent 0.6.0 — 2026-12-03
+
+### Firmware
+- **Your own mode list**: change the order of the long-press mode list and hide modes you don't use. **BT can't be
+  hidden** (it is the only way to pair again). With Radial or Scroll hidden the double tap is off and a Scroll tap
+  switches the axis at once. If the remembered mode is hidden, the knob starts in the first visible one.
+- **Scroll direction**, vertical and horizontal separately: clockwise = down / right (as before) or up / left.
+  People don't agree on which is natural (the old "natural scrolling" argument), so it is a setting now.
+  The ring flash still follows your hand; only the wheel value is reversed.
+- **Scroll colours**: the two accent colours (vertical, horizontal); the dark ring colour is made from them.
+- Where to change them: the PC agent's settings window (**Knob** button), or **without the agent** a new arrow button
+  on the Scroll screen, right of `accel` (the arrow shows where clockwise goes; tap = flip this axis, long press =
+  mode list). While the agent runs, that button is hidden and the settings window is the place. Both edit the same
+  value, kept on the knob (NVS keys `order`, `rev_v`, `rev_h`, `col_v`, `col_h`).
+- **Settings channel** on the existing vendor report (ID 6, 63 bytes, USB and Bluetooth, descriptor unchanged):
+  output byte0 `2` = read, `3` = write, then `'K' 'S'`, a body (format, reverse bits, count, mode kinds, two RGB) and
+  a checksum. The knob checks everything (format, count, known kinds, no duplicates, BT included, unused bits 0,
+  checksum) and changes nothing on any error; it answers with input event `5` (result code + current values + the
+  mode kinds of this build + firmware version). NVS is written only when a value really changes. Layout: `SET_*` in
+  `knob/modes.h`. It can never change keys or actions. Any program on a connected PC can send it (no admin rights).
+- USB output reports are read 63 bytes at a time from a bigger queue (8 reports); a report that is out of step drops
+  the queue so the next one starts clean.
+- Serial `o` = current settings.
+- Same Bluetooth descriptor — no re-pairing. Settings kept; the new ones start at the old behaviour.
+
+### PC agent 0.6.0
+- Settings window: **Knob** button (top bar) — reads the knob when opened; mode list with ▲▼ and show / hide
+  (BT locked), reverse vertical / horizontal, two colours (+ default colours), **Apply to knob**. Separate from
+  saving `config.json`. On a refusal it shows the reason and the knob's unchanged values. No knob, or firmware before
+  1.3.0 (no answer within 1 s) = a note and a locked window; everything else works as before.
+- `hid_log.py`: `settings_out`, `parse_settings`, `settings_request`. The running agent ignores the settings answer
+  (it reaches every program that has the knob open).
+- Agent 0.5.0 keeps working with firmware 1.3.0 (it only sends "alive", byte0 `1`).
+
+**한국어 요약:** 펌웨어 1.3.0 + PC agent 0.6.0. **모드 목록 순서·숨기기** (BT 는 못 숨김, Radial·Scroll 중 하나를 숨기면
+더블탭 꺼짐), **Scroll 방향** (세로·가로 따로 — '자연스러운 스크롤' 처럼 사람마다 다름), **Scroll 색 두 개**. 다이얼에 저장되고,
+agent 설정 화면의 **다이얼** 버튼이나, agent 없이 쓰면 Scroll 화면의 새 화살표 버튼으로 바꿈 (agent 가 켜져 있으면 버튼은 숨음).
+기존 벤더 보고서로 읽기(2)·쓰기(3) — 다이얼이 칸마다 검사하고 틀리면 아무것도 안 바꿈, 키·동작은 못 바꿈. 값이 바뀔 때만 NVS 씀.
+시리얼 `o`. 다시 묶기 필요 없음, 설정 그대로. 옛 agent 0.5.0 도 그대로 동작, agent 0.6.0 + 옛 펌웨어면 다이얼 창만 잠김.
+
+---
+
 ## 1.2.11 — 2026-12-03
 
 ### Firmware

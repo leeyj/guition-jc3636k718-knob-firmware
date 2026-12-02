@@ -1,6 +1,6 @@
 # PC agent — radial menu for the knob (Windows)
 
-**Version 0.5.0** · [한국어](README.ko.md)
+**Version 0.6.0** · [한국어](README.ko.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">
 
@@ -120,6 +120,18 @@ Give a set the apps it is for, and the agent switches to it when you click such 
 - Foreground changes come from `SetWinEventHook` (no polling). `agent.log` notes `[auto] set -> <set> (<exe>)`.
 - No set has `apps` / `titles` = auto switching is off (configs from 0.4.0 work as before).
 
+### Knob settings (firmware 1.3.0+)
+
+The settings window's **Knob** button opens the settings kept on the knob itself (not in `config.json`):
+
+- **Mode list**: order (▲▼) and which modes show. BT always stays (pairing needs it).
+- **Scroll**: reverse vertical (clockwise = up) / horizontal (clockwise = left), and the two ring colours.
+- **Apply to knob** writes them; the knob checks them and answers with what it now has. It is read again
+  each time the window opens (another PC, or the knob's own button, may have changed it).
+- While this agent runs, the knob hides its own direction button on the Scroll screen — this window is then
+  the only place to change the direction.
+- Older firmware does not answer: the window says so and stays locked.
+
 ## Build an exe (PCs without Python)
 
 ```
@@ -210,6 +222,8 @@ The tray, message boxes and settings window take their text from `lang/<code>.js
 - Reads only vendor HID reports from the knob (VID `303A`, usage page `FF00`, report ID 6, 63 bytes; the same over
   USB and Bluetooth). Once a second it writes an output report so the knob can show "agent alive"; the knob does not
   read its content.
+- The settings window's **Knob** button sends the knob one settings report (read, or write on **Apply to knob**):
+  mode order, hidden modes, Scroll direction and colours only — never keys or actions.
 - Reads the foreground window's exe name (and, only if a set uses `titles`, its title) to pick the set.
   Titles are compared in memory and never written anywhere.
 - Reads the knob's battery % from the Windows Bluetooth device properties (SetupAPI), not from the knob directly.
