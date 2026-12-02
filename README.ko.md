@@ -10,6 +10,16 @@ PC 화면의 원형 단축키 메뉴가 있고, 가만히 두면 고양이가 �
 
 <img src="docs/cat_face.png" width="240" alt="대기 화면 고양이">
 
+### 데모
+
+**Scroll** — 노브를 마우스 휠로 (웹툰 보기).
+
+https://github.com/user-attachments/assets/90df2c05-7f40-46dc-93aa-4257633bb31d
+
+**Radial** — PC agent 와 함께, 노브를 돌려 원형 메뉴에서 단축키를 고름 (Excel).
+
+https://github.com/user-attachments/assets/61b5023d-73cf-4036-a18f-816baf54387e
+
 **쓰기만 하려면** **[INSTALL.ko.md](INSTALL.ko.md)** 를 따라 하세요. [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest) 의
 미리 빌드한 파일로 백업·설치·업데이트·되돌리기를 복사·붙여넣기만으로 합니다. Arduino IDE 는 필요 없습니다.
 아래 빌드·굽기 절은 직접 빌드할 때만 보면 됩니다.

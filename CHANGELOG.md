@@ -9,6 +9,14 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## Docs — 2026-12-02 (no version change)
+
+- README (en, ko): two short demo videos under the cat — Scroll (mouse wheel) and Radial (PC agent menu in Excel).
+
+**한국어 요약:** README 영·한 고양이 그림 아래에 데모 영상 두 개 (Scroll, Excel 에서 Radial).
+
+---
+
 ## 1.2.10 — 2026-12-02
 
 ### Firmware
