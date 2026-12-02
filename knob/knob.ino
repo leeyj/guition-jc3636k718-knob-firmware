@@ -42,7 +42,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.2.9"
+#define FW_VERSION "1.2.10"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -854,6 +854,97 @@ static void bt_slots_refresh() {
   }
 }
 
+// ---------- Store full (1.2.10): never drop a slot's bond ----------
+// Library default onStoreStatus = ble_store_util_status_rr: on overflow it unpairs the OLDEST peer (bond + CCCDs).
+// Store is MAX_BONDS 3 / MAX_CCCDS 8 (prebuilt, fixed). Each PC subscribes ~4-5 notify chars, so the CCCD table
+// overflows on the 2nd/3rd PC and the library silently unpaired Main PC.
+// Ours: CCCD overflow -> delete another peer's CCCD records only (bond kept; our reports use notify_custom, which
+// ignores subscriptions — only the battery notify needs them).
+// Bond overflow -> unpair only a bond no slot holds; if none, refuse (pairing fails) rather than drop a slot.
+static bool bt_in_slot(const ble_addr_t &a) {
+  bool in = false;
+  portENTER_CRITICAL(&bt_mux);
+  for (int s = 0; s < BT_SLOTS; s++) if (bt_addr[s].type != 0xFF && bt_addr_eq(bt_addr[s], a)) in = true;
+  portEXIT_CRITICAL(&bt_mux);
+  return in;
+}
+
+struct BtCccdTally { ble_addr_t peer[8]; uint8_t cnt[8]; int n; };
+static int bt_cccd_tally_cb(int, union ble_store_value *v, void *c) {
+  BtCccdTally *t = (BtCccdTally *)c;
+  for (int i = 0; i < t->n; i++) if (bt_addr_eq(t->peer[i], v->cccd.peer_addr)) { t->cnt[i]++; return 0; }
+  if (t->n < 8) { t->peer[t->n] = v->cccd.peer_addr; t->cnt[t->n] = 1; t->n++; }
+  return 0;
+}
+
+class BtDevCb : public BLEDeviceCallbacks {
+  int onStoreStatus(struct ble_store_status_event *ev, void *arg) override {
+    if (ev->event_code != BLE_STORE_EVENT_OVERFLOW) return 0;   // FULL = just proceed (same as the default)
+    int t = ev->overflow.obj_type;
+    ble_addr_t writer = {};
+    bool has_writer = true;
+    if (t == BLE_STORE_OBJ_TYPE_OUR_SEC || t == BLE_STORE_OBJ_TYPE_PEER_SEC) writer = ev->overflow.value->sec.peer_addr;
+    else if (t == BLE_STORE_OBJ_TYPE_CCCD) writer = ev->overflow.value->cccd.peer_addr;
+    else {                                       // other per-peer records: protect whoever is connected now
+      ble_gap_conn_desc d;
+      has_writer = bt_conn != BT_NONE && ble_gap_conn_find(bt_conn, &d) == 0;
+      if (has_writer) writer = d.peer_id_addr;
+    }
+
+    if (t == BLE_STORE_OBJ_TYPE_CCCD) {
+      BtCccdTally tl = {};
+      ble_store_iterate(BLE_STORE_OBJ_TYPE_CCCD, bt_cccd_tally_cb, &tl);
+      int v = -1;                                // prefer a peer no slot holds, else any other peer
+      for (int i = 0; i < tl.n && v < 0; i++) if (!bt_addr_eq(tl.peer[i], writer) && !bt_in_slot(tl.peer[i])) v = i;
+      for (int i = 0; i < tl.n && v < 0; i++) if (!bt_addr_eq(tl.peer[i], writer)) v = i;
+      if (v < 0) { DLog.printf("[bt] store: cccd full, nothing to free for %s\n", bt_addr_str(writer)); return BLE_HS_ESTORE_CAP; }
+      union ble_store_key k = {};
+      k.cccd.peer_addr = tl.peer[v];
+      int rc = ble_store_util_delete_all(BLE_STORE_OBJ_TYPE_CCCD, &k);
+      DLog.printf("[bt] store: cccd full -> dropped %u cccd of %s (bond kept, rc %d) for %s\n",
+                  (unsigned)tl.cnt[v], bt_addr_str(tl.peer[v]), rc, bt_addr_str(writer));
+      return rc;
+    }
+
+    ble_addr_t peers[8];
+    int n = 0;
+    if (ble_store_util_bonded_peers(peers, &n, 8)) n = 0;
+    for (int i = 0; i < n; i++) {
+      if (has_writer && bt_addr_eq(peers[i], writer)) continue;
+      if (bt_in_slot(peers[i])) continue;
+      int rc = ble_gap_unpair(&peers[i]);
+      DLog.printf("[bt] store: full (type %d) -> unpaired stray bond %s (rc %d)\n", t, bt_addr_str(peers[i]), rc);
+      return rc;
+    }
+    DLog.printf("[bt] store: full (type %d), only slot bonds -> refuse, slots kept\n", t);
+    return BLE_HS_ESTORE_CAP;
+  }
+};
+
+// Serial 'k': bonds in the store (+ which slot) and CCCD records per peer
+static void bt_store_dump() {
+  if (!bt_up) { DLog.println("[bt] store: BLE not up (send 'b' first)"); return; }
+  ble_addr_t peers[8];
+  int n = 0;
+  int rc = ble_store_util_bonded_peers(peers, &n, 8);
+  BtCccdTally tl = {};
+  ble_store_iterate(BLE_STORE_OBJ_TYPE_CCCD, bt_cccd_tally_cb, &tl);
+  int total = 0;
+  for (int i = 0; i < tl.n; i++) total += tl.cnt[i];
+  DLog.printf("[bt] store: %d bonds (rc %d, max %d), %d cccd (max %d)\n", n, rc, (int)CONFIG_BT_NIMBLE_MAX_BONDS, total, (int)CONFIG_BT_NIMBLE_MAX_CCCDS);
+  for (int i = 0; i < n; i++) {
+    int slot = -1, cc = 0;
+    for (int s = 0; s < BT_SLOTS; s++) if (bt_addr[s].type != 0xFF && bt_addr_eq(bt_addr[s], peers[i])) slot = s;
+    for (int j = 0; j < tl.n; j++) if (bt_addr_eq(tl.peer[j], peers[i])) cc = tl.cnt[j];
+    DLog.printf("[bt]   %s  %s  cccd %d\n", bt_addr_str(peers[i]), slot >= 0 ? BT_SLOT_NAMES[slot] : "(no slot)", cc);
+  }
+  for (int j = 0; j < tl.n; j++) {
+    bool bonded = false;
+    for (int i = 0; i < n; i++) if (bt_addr_eq(tl.peer[j], peers[i])) bonded = true;
+    if (!bonded) DLog.printf("[bt]   %s  (no bond)  cccd %d\n", bt_addr_str(tl.peer[j]), (int)tl.cnt[j]);
+  }
+}
+
 static void bt_init() {
   if (bt_inited) return;
   bt_inited = true;
@@ -868,6 +959,7 @@ static void bt_init() {
     bt_pair_slot = -1;
     return;                                      // bt_inited stays true (no retry), bt_up false = nothing is sent
   }
+  BLEDevice::setDeviceCallbacks(new BtDevCb());         // store full: keep slot bonds (1.2.10)
   BLESecurity *sec = new BLESecurity();
   sec->setCapability(ESP_IO_CAP_IO);                     // DisplayYesNo -> numeric comparison (no Just Works: MITM required)
   sec->setAuthenticationMode(true, true, true);          // bonding, MITM, Secure Connections
@@ -2191,6 +2283,7 @@ static void power_loop() {
     else if (c == 's') shot_take();
     else if (c == 'v') bat_curve_dump();        // discharge curve log as CSV
     else if (c == 'b') { if (!bt_up) bt_inited = false; bt_init(); }   // retry if it failed
+    else if (c == 'k') bt_store_dump();         // BLE bond / CCCD store (1.2.10)
     else if (c == 'l') DLog.dump(false);
     else if (c == 'L') DLog.dump(true);
     else if (c == 'u') { usb_fake_off = !usb_fake_off; DLog.printf("[usb] fake off %d\n", (int)usb_fake_off); }

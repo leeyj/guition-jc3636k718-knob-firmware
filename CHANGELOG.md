@@ -9,6 +9,30 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.2.10 — 2026-12-02
+
+### Firmware
+- **Fix: pairing another host could delete an existing host's pairing.** The NimBLE bond store is fixed in the
+  prebuilt ESP32 core: 3 bonds and **8 subscription (CCCD) records**. A Windows host subscribes to about 5
+  (consumer, wheel, agent, battery, GATT Service Changed), so the second host already overflows it. The BLE
+  library's default handler (`ble_store_util_status_rr`) then unpairs the **oldest** host, and its slot shows
+  as empty on the next refresh — no message on the screen.
+- New handler (`BtDevCb::onStoreStatus`):
+  - Subscription table full → delete another host's subscription records only (a host without a slot first).
+    The bond stays. Our reports are sent with `ble_gatts_notify_custom`, which does not look at subscriptions,
+    so wheel / media keys / Radial keep working; the host subscribes again when it reconnects.
+  - Bond table full → unpair only a bond that no slot holds. If every bond belongs to a slot, the new pairing
+    is refused instead (slots are never dropped).
+- Serial command `k`: bonded hosts with their slot and subscription count (send `b` first if BLE is off).
+- Already lost a slot? Remove the knob in the host's Bluetooth settings and pair that slot again after updating.
+
+**한국어 요약:** 버그 수정 — 두 번째·세 번째 기기를 묶으면 처음 묶은 기기 묶음이 조용히 지워질 수 있었음
+(구독 기록 8칸에 Windows 한 대가 약 5개를 씀 → 넘치면 라이브러리가 가장 오래된 기기를 지움). 이제 넘치면
+다른 기기의 구독 기록만 지우고 묶음은 남김. 묶음 칸이 차면 칸 없는 묶음만 지우고, 없으면 새 묶기를 거부.
+시리얼 `k` = 저장소 보기. 이미 칸이 사라졌으면 업데이트 뒤 PC 에서 다이얼을 제거하고 다시 묶기.
+
+---
+
 ## 1.2.9 — 2026-12-01 · PC agent 0.3.0
 
 ### Firmware

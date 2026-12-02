@@ -174,6 +174,7 @@ Home Assistant [웹훅 트리거](https://www.home-assistant.io/docs/automation/
 | `m` | 메모리·블루투스 상태 |
 | `u` | USB 가 빠진 척 (로그를 보면서 블루투스 경로 시험) |
 | `b` / `h` | BLE 바로 켜기 / BLE 보고서 손잡이 보기 |
+| `k` | 블루투스 묶음 저장소: 묶인 기기(+ 칸)와 기기별 구독(CCCD) 기록 수 |
 | `s` | 화면 캡처: `python tools/screenshot.py --port COMx -o shot.png` 가 지금 화면을 PNG 로 저장 (`pip install pyserial pillow` 필요) |
 | `v` | 배터리 방전 기록 CSV (배터리일 때 30분마다 한 점, 최근 3일) — 배터리 % 곡선을 맞추는 데 씀 |
 
@@ -269,6 +270,9 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 
 자세한 이력과 업데이트 주의: [CHANGELOG.md](CHANGELOG.md) (영어 + 한국어 요약).
 
+- **1.2.10** — **버그 수정:** 두 번째·세 번째 기기를 묶으면 처음 묶은 기기의 묶음이 조용히 지워질 수 있었음
+  (묶음 저장소가 차면 BLE 라이브러리가 가장 오래된 기기를 지움). 이제 칸에 있는 기기는 지우지 않음.
+  시리얼 명령 `k` 로 저장소 확인. 블루투스로 기기 둘 이상 쓰면 업데이트 권장.
 - **1.2.9** — 더블탭 = Scroll ↔ Radial. Radial 에서 세로 쓸기를 agent 로 보냄 (아래 = 뒤로, 위 = 닫기).
   다시 묶을 필요 없음 (블루투스 서술자는 1.2.4 와 같음). 모드 목록 순서는 그대로.
   PC agent 0.3.0: 조절 칸 (`cw` / `ccw` / `close_s`), 세로 쓸기.

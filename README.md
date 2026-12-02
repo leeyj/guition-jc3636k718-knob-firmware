@@ -182,6 +182,7 @@ Open the serial port (115200) and send one character:
 | `m` | memory and Bluetooth state |
 | `u` | pretend USB is unplugged (try the Bluetooth path while still seeing the log) |
 | `b` / `h` | start BLE now / show BLE report handles |
+| `k` | Bluetooth bond store: bonded hosts (+ slot) and subscription (CCCD) records per host |
 | `s` | screenshot: `python tools/screenshot.py --port COMx -o shot.png` saves the current screen as a PNG (needs `pip install pyserial pillow`) |
 | `v` | battery discharge log as CSV (one point every 30 min on battery, last 3 days) — helps tune the battery % curve |
 
@@ -279,6 +280,9 @@ Make it your own cat.
 
 Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 
+- **1.2.10** — **fix:** pairing a second or third host could silently delete the first host's pairing
+  (the bond store was full and the BLE library dropped the oldest host). Slots are never dropped now.
+  Serial command `k` shows the bond store. Update recommended if you use Bluetooth with more than one host.
 - **1.2.9** — double tap = Scroll ↔ Radial; vertical swipe on Radial is sent to the agent (down = back, up = close).
   No re-pairing needed (same Bluetooth descriptor as 1.2.4). The mode list order is unchanged.
   PC agent 0.3.0: adjust slots (`cw` / `ccw` / `close_s`), vertical swipe.
