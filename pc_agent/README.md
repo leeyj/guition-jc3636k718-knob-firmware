@@ -1,6 +1,6 @@
 # PC agent — radial menu for the knob (Windows)
 
-**Version 0.4.0** · [한국어](README.ko.md)
+**Version 0.5.0** · [한국어](README.ko.md)
 
 <img src="../docs/screens/agent-in-use.png" width="640" alt="radial menu over PowerPoint">
 
@@ -9,6 +9,8 @@ Turn to choose, tap the knob screen to run, swipe sideways on the knob to switch
 (e.g. "PowerPoint align" / "Excel"). An **adjust slot** (e.g. zoom) stays open after the tap: every knob step
 sends its key, so you can zoom, resize or nudge without reopening the menu. The hotkey (``Alt+` ``) **pins** the menu:
 it stays on screen (drag it anywhere) while you pick and run slots with the knob.
+Sets can follow the app you are in: click PowerPoint and the knob gets the PowerPoint set
+(see [Set per app](#set-per-app-auto-switching)).
 
 ```
 knob (Radial mode)  --vendor HID over USB or Bluetooth: turn / tap / swipe events-->  pc_agent  --keys from config.json-->  active app
@@ -41,9 +43,13 @@ python hid_log.py         # print knob events only (sends no keys). --list = lis
 ```
 
 - First start: if there is no `config.json`, it is copied from the sample for your Windows language
-  (`config.ko.json.sample` for Korean, otherwise `config.json.sample`; two example sets).
+  (`config.ko.json.sample` for Korean, otherwise `config.json.sample`; example sets for PowerPoint and Excel
+  plus a common set for every other app).
 - Tray icon: left click = settings, right click = menu (current set, hotkey, knob connected or not,
   open settings, reload settings, quit). Windows 11 hides new icons under `^` — drag it onto the taskbar.
+- Tray tooltip: current set · knob state · **knob battery %** when the knob is paired over Bluetooth
+  (`(last seen)` while it is away). At 15 % or less a Windows notification appears once; it re-arms above 20 %.
+  The value is what Windows already reads from the knob's Bluetooth battery service — nothing is shown over USB only.
 - Only one agent at a time (a second one shows "already running" and exits).
 - `t0_mouse.py` is the menu without the knob (for testing: it can open, pin and choose, but not run). Do not run it
   together with `agent.py` (same hotkey).
@@ -61,7 +67,8 @@ python hid_log.py         # print knob events only (sends no keys). --list = lis
 | mouse wheel | — | move selection |
 | `Esc` / `idle_close_s` without input | — | close |
 
-On start the first set is used; the current set is not saved. Swipe: finger left = next set, right = previous (wraps).
+On start the first set is used (with auto switching: the set for the app in front); the current set is not saved.
+Swipe: finger left = next set, right = previous (wraps).
 
 **Adjust mode** (running an adjust slot — the menu shows only that slot, with ‹ › on the sides):
 
@@ -92,6 +99,26 @@ Turning fast queues at most 8 steps (sent 20 ms apart); turning the other way dr
 
 While pinned there is no auto close, `Esc` is left to your apps, and the mouse wheel elsewhere is not taken.
 Dragging the circle can take the focus or selection away from the app — select again after moving it.
+
+### Set per app (auto switching)
+
+Give a set the apps it is for, and the agent switches to it when you click such an app:
+
+```json
+{"name": "PowerPoint align", "apps": ["POWERPNT.EXE"], "slots": [...]}
+{"name": "Common", "apps": ["*"], "slots": [...]}
+```
+
+- An app no set lists gets the `"*"` set (the common set; at most one). No common set = the current set stays.
+- A set you switched to by hand (swipe) stays **until you go to another app** — going through the taskbar or
+  Alt+Tab and back to the same app keeps it.
+- Ignored (no switch): taskbar, desktop, Start, search, Alt+Tab, notifications, Snipping Tool, lock / UAC screens,
+  the agent and its settings window. Of `explorer.exe` only File Explorer windows count. Store apps count as the app
+  inside the frame, not `ApplicationFrameHost.exe`.
+- A pinned menu redraws with the new set in place. In adjust mode, while dragging, or with a menu the knob opened,
+  the switch waits until that is over.
+- Foreground changes come from `SetWinEventHook` (no polling). `agent.log` notes `[auto] set -> <set> (<exe>)`.
+- No set has `apps` / `titles` = auto switching is off (configs from 0.4.0 work as before).
 
 ## Build an exe (PCs without Python)
 
@@ -151,6 +178,12 @@ An **adjust slot** has `cw` + `ccw` instead of `keys` (in the settings window: t
   `E74E` save, `E722` camera, `E721` search, `E710` add, `E74D` delete, `E71C` filter, `E713` settings.
   Full list: Microsoft Learn, "Segoe Fluent Icons font". The settings window has a picker (`editor/glyphs.json`).
 - Slots per set: up to 12, 4–8 look best.
+- Set `apps` — exe names (any case) the set is for, `["*"]` = common set. See [Set per app](#set-per-app-auto-switching).
+- Set `titles` — text in the window title (any case). With `apps`: that exe **and** the title; alone: any app with
+  that title. A title match beats an exe-only match, so two sets can share `chrome.exe` (a web app by title, the
+  browser by exe). Titles are only compared, never logged or saved.
+- Top level `ignore_apps` — more exe names to pass over (e.g. an overlay that grabs the foreground for a moment).
+- The settings window has **Apps (auto switch)** and **Text in the window title** per set (comma separated).
 - Top level: `hotkey` (menu key), `idle_close_s` (auto close, seconds), `size_px` (diameter at 100 % scaling).
 - Top level `language`: `"auto"` (default) or a language file code, see below.
 - Preview without the agent: `python draw.py 2` → `preview.png` (2 = selected slot, from 0).
@@ -177,7 +210,11 @@ The tray, message boxes and settings window take their text from `lang/<code>.js
 - Reads only vendor HID reports from the knob (VID `303A`, usage page `FF00`, report ID 6, 63 bytes; the same over
   USB and Bluetooth). Once a second it writes an output report so the knob can show "agent alive"; the knob does not
   read its content.
+- Reads the foreground window's exe name (and, only if a set uses `titles`, its title) to pick the set.
+  Titles are compared in memory and never written anywhere.
+- Reads the knob's battery % from the Windows Bluetooth device properties (SetupAPI), not from the knob directly.
 - No network use. The exe is built without OpenSSL.
+- Does not start programs or open files (except its own settings window), and needs no administrator rights.
 - `usage_log.csv` (local only): time, event (open / run / adjust / done / back / close / timeout ...), slot label, the foreground app's exe name
   (no window titles). Delete it whenever you like; it is in `.gitignore`.
 - Keys do not reach apps running as administrator. The menu does not appear over the lock / UAC screen or

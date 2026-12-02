@@ -42,7 +42,7 @@ a = Analysis(
         (os.path.join(SRC, "lang", "en.json"), "lang"),
         (os.path.join(SRC, "lang", "ko.json"), "lang"),
     ],
-    hiddenimports=["agent", "config_editor", "i18n"],
+    hiddenimports=["agent", "config_editor", "i18n", "dial"],  # dial: imported inside Agent()
     excludes=EXCLUDES,
     noarchive=False,
 )

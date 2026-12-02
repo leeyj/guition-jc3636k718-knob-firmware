@@ -184,6 +184,17 @@ function renderSetHead() {
   const st = cfg.sets[curSet];
   $("s-name").value = st.name || "";
   $("s-name").oninput = () => { st.name = $("s-name").value; markDirty(); renderSets(); };
+  // auto switch lists: comma-separated in the field, a JSON list in the file (empty -> key removed)
+  const bindList = (input, key) => {
+    input.value = (st[key] || []).join(", ");
+    input.oninput = () => {
+      const v = input.value.split(",").map((x) => x.trim()).filter((x) => x);
+      if (v.length) st[key] = v; else delete st[key];
+      markDirty();
+    };
+  };
+  bindList($("s-apps"), "apps");
+  bindList($("s-titles"), "titles");
   const kt = () => (st.key_timing ||= {});
   const tidy = () => { if (st.key_timing && !Object.keys(st.key_timing).length) delete st.key_timing; };
   const t = topTiming();

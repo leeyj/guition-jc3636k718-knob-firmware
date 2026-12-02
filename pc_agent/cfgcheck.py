@@ -79,6 +79,18 @@ def _keys(s, key, where):
     return v
 
 
+def _names(d, key, where, exe=False):
+    """Optional list of non-empty strings (auto switch: apps / titles / ignore_apps) -> the list."""
+    v = d.get(key, [])
+    if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
+        raise ConfigError(f"{where}: {key} must be a list of names, got {v!r}")
+    if exe:
+        for x in v:
+            if x != "*" and (x != x.strip() or any(c in x for c in '\\/:*?"<>|')):
+                raise ConfigError(f"{where}: {key}: an exe name only (e.g. EXCEL.EXE), got {x!r}")
+    return v
+
+
 def check(cfg):
     _obj(cfg, "config")
     hotkey = cfg.get("hotkey", "ctrl+alt+q")
@@ -95,10 +107,12 @@ def check(cfg):
     base_px = int(_num(cfg, "size_px", 300, 150, 800, "config"))
     top = _timing(_obj(cfg.get("key_timing", {}), "key_timing"), (DEFAULT_HOLD_MS, DEFAULT_GAP_MS), "key_timing")
 
+    _names(cfg, "ignore_apps", "config", exe=True)
     sets = cfg.get("sets")
     if not isinstance(sets, list) or not sets:
         raise ConfigError("sets: needs at least one set")
     out_sets = []
+    common = None
     for si, st in enumerate(sets):
         where = f"set {si + 1}"
         _obj(st, where)
@@ -106,7 +120,12 @@ def check(cfg):
         if not isinstance(name, str) or not name.strip():
             raise ConfigError(f"{where}: name is empty")
         where = f"set '{name}'"
-        base = _timing(_obj(st.get("key_timing", {}), where + " key_timing"), top, where + " key_timing")
+        if "*" in _names(st, "apps", where, exe=True):
+            if common is not None:
+                raise ConfigError(f"{where}: apps '*' (apps no set lists) is already in set '{common}'")
+            common = name
+        _names(st, "titles", where)
+        base =_timing(_obj(st.get("key_timing", {}), where + " key_timing"), top, where + " key_timing")
         slots = st.get("slots")
         if not isinstance(slots, list) or not 1 <= len(slots) <= SLOTS_MAX:
             raise ConfigError(f"{where}: needs 1~{SLOTS_MAX} slots")

@@ -9,6 +9,26 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## PC agent 0.5.0 — 2026-12-03 (firmware unchanged, 1.2.10)
+
+- **Set per app (auto switching).** A set can list the apps it is for: `"apps": ["POWERPNT.EXE"]`; `"apps": ["*"]` =
+  the common set for every app no set lists. Clicking an app switches the knob's set. A set you picked by hand stays
+  until you go to another app. Optional `"titles"` (text in the window title) splits one exe into several sets, and
+  top-level `"ignore_apps"` passes over more windows. The settings window has both fields per set.
+  Configs without `apps` / `titles` work as before (auto switching off). The samples now have `apps` and a common set
+  (Zoom, Undo, Redo, Switch tab) — an existing `config.json` is not changed.
+- **Knob battery in the tray.** The tooltip shows the knob's battery % (read from Windows' Bluetooth device
+  properties; `(last seen)` while the knob is away). A notification appears once at 15 % or less. Nothing over USB only.
+- **Source split** (no behaviour change): `menu.py` (menu state), `dial.py` (knob), `mouse_hook.py`, `applog.py`,
+  `autoswitch.py`, `battery.py`; `agent.py` puts them together; `t0_mouse.py` is now a small entry point
+  (`python t0_mouse.py` works as before). Rebuild the exe with the new `desk_agent.spec`.
+
+**한국어 요약:** PC agent 0.5.0 (펌웨어 그대로). **앱마다 세트 자동 전환** — 세트에 `apps` (`"*"` = 공통 세트),
+필요하면 `titles`·`ignore_apps`. 손으로 넘긴 세트는 다른 앱으로 갈 때까지 유지, `apps`·`titles` 없는 옛 설정은 그대로.
+트레이 툴팁에 **다이얼 배터리 %** (블루투스) + 15% 알림. 소스를 파일별로 나눔 (동작 변화 없음, exe 는 새 spec 으로 다시 빌드).
+
+---
+
 ## PC agent 0.4.0 — 2026-12-02 (firmware unchanged, 1.2.10)
 
 - **Pinned menu.** ``Alt+` `` opens the menu pinned (or pins the one the knob opened, also in adjust mode); pressed

@@ -24,7 +24,8 @@ WM_NULL = 0x0000
 NIN_SELECT = 0x0400
 NIN_KEYSELECT = 0x0401
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION = 0, 1, 2, 4
-NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_SHOWTIP = 0x1, 0x2, 0x4, 0x80
+NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO, NIF_SHOWTIP = 0x1, 0x2, 0x4, 0x10, 0x80
+NIIF_WARNING = 0x2
 NOTIFYICON_VERSION_4 = 4
 IMAGE_ICON = 1
 LR_LOADFROMFILE = 0x10
@@ -113,6 +114,15 @@ class Tray:
         self.tip = tip
         nid = self._nid(NIF_TIP | NIF_SHOWTIP)
         shell32.Shell_NotifyIconW(NIM_MODIFY, C.byref(nid))
+
+    def notify(self, title, text):
+        """One Windows notification (balloon / toast) from the tray icon."""
+        nid = self._nid(NIF_INFO | NIF_TIP | NIF_SHOWTIP)
+        nid.szInfoTitle = title[:63]
+        nid.szInfo = text[:255]
+        nid.dwInfoFlags = NIIF_WARNING
+        if not shell32.Shell_NotifyIconW(NIM_MODIFY, C.byref(nid)):
+            print("[tray] notify failed")
 
     def _menu(self):
         m = user32.CreatePopupMenu()

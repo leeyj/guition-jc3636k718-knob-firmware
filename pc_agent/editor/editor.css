@@ -93,6 +93,7 @@ select option { background: var(--field); color: var(--text); }
 .set-head { display: flex; gap: 10px; align-items: flex-end; }
 .set-head .grow { flex: 1; }
 .set-head .narrow { width: 100px; }
+.auto-hint { margin: -4px 0 10px; }
 
 .slots-head, .slots li {
   display: grid; grid-template-columns: 24px 48px minmax(90px, 1fr) minmax(160px, 1.5fr) 60px 60px 28px;

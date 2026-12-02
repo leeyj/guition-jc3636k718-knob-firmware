@@ -290,6 +290,9 @@ Make it your own cat.
 
 Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 
+- **PC agent 0.5.0** (2026-12-03, firmware unchanged) — **sets follow the app**: give a set `"apps": ["POWERPNT.EXE"]`
+  and it is chosen when you click PowerPoint; `"*"` = common set for the rest. Knob **battery %** in the tray tooltip
+  (Bluetooth) with a low-battery notification at 15 %. Source split into smaller files; behaviour otherwise unchanged.
 - **PC agent 0.4.0** (2026-12-02, firmware unchanged) — ``Alt+` `` now **pins** the menu (stays on screen, drag to move;
   knob swipe up unpins). Numeric keypad keys (`numplus`, `num0`…) and mouse wheel keys (`ctrl+wheelup`, `wheelright`…).
   Fix: adjust-slot steps were sent about 0.3 s late. **Changed:** the keyboard-only path (hotkey → wheel → hotkey runs) is gone.

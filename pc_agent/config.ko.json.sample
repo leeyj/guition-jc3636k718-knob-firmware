@@ -7,6 +7,7 @@
   "sets": [
     {
       "name": "PowerPoint 정렬",
+      "apps": ["POWERPNT.EXE"],
       "key_timing": {"gap_ms": 100},
       "slots": [
         {"label": "왼쪽", "icon": "E8E4", "keys": "alt,h,g,a,l"},
@@ -21,6 +22,7 @@
     },
     {
       "name": "Excel",
+      "apps": ["EXCEL.EXE"],
       "slots": [
         {"label": "실행 취소", "icon": "E7A7", "keys": "ctrl+z"},
         {"label": "다시 실행", "icon": "E7A6", "keys": "ctrl+y"},
@@ -30,6 +32,16 @@
         {"label": "셀 삭제", "icon": "E738", "keys": "ctrl+-"},
         {"label": "선택하여 붙여넣기", "icon": "E77F", "keys": "ctrl+alt+v"},
         {"label": "굵게", "icon": "E8DD", "keys": "ctrl+b"}
+      ]
+    },
+    {
+      "name": "공통",
+      "apps": ["*"],
+      "slots": [
+        {"label": "확대/축소", "icon": "E71E", "cw": "ctrl+wheelup", "ccw": "ctrl+wheeldown"},
+        {"label": "실행 취소", "icon": "E7A7", "keys": "ctrl+z"},
+        {"label": "다시 실행", "icon": "E7A6", "keys": "ctrl+y"},
+        {"label": "탭 넘기기", "icon": "E8AB", "cw": "ctrl+tab", "ccw": "ctrl+shift+tab"}
       ]
     }
   ]

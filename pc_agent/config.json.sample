@@ -7,6 +7,7 @@
   "sets": [
     {
       "name": "PowerPoint align",
+      "apps": ["POWERPNT.EXE"],
       "key_timing": {"gap_ms": 100},
       "slots": [
         {"label": "Left", "icon": "E8E4", "keys": "alt,h,g,a,l"},
@@ -21,6 +22,7 @@
     },
     {
       "name": "Excel",
+      "apps": ["EXCEL.EXE"],
       "slots": [
         {"label": "Undo", "icon": "E7A7", "keys": "ctrl+z"},
         {"label": "Redo", "icon": "E7A6", "keys": "ctrl+y"},
@@ -30,6 +32,16 @@
         {"label": "Delete cells", "icon": "E738", "keys": "ctrl+-"},
         {"label": "Paste special", "icon": "E77F", "keys": "ctrl+alt+v"},
         {"label": "Bold", "icon": "E8DD", "keys": "ctrl+b"}
+      ]
+    },
+    {
+      "name": "Common",
+      "apps": ["*"],
+      "slots": [
+        {"label": "Zoom", "icon": "E71E", "cw": "ctrl+wheelup", "ccw": "ctrl+wheeldown"},
+        {"label": "Undo", "icon": "E7A7", "keys": "ctrl+z"},
+        {"label": "Redo", "icon": "E7A6", "keys": "ctrl+y"},
+        {"label": "Switch tab", "icon": "E8AB", "cw": "ctrl+tab", "ccw": "ctrl+shift+tab"}
       ]
     }
   ]
