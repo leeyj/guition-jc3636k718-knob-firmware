@@ -45,7 +45,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.3.0"
+#define FW_VERSION "1.3.2"
 #define KNOB_WIFI 0             // 1 = Wi-Fi + HTTP mode (needs secrets.h)
 
 #include <lvgl.h>
@@ -183,6 +183,10 @@ static RingLog DLog;
 #define KNOB_MIN_LOW_MS  40     // first detent of a turn: shorter LOW pulses are ignored (brushes)
 #define KNOB_RUN_LOW_MS  6      // while already turning the same way, accept pulses this short (fast spins)
 #define KNOB_RUN_GAP_MS  400    // a pulse within this time of the previous detent = "still turning"
+#define KNOB_BACK_MS     250    // 1.3.2: one more pulse on the same pin this soon after a lone slow detent = the knob did
+                                // not quite pass the detent and sprang back (the switch closes again) -> ignored
+#define KNOB_JITTER_MS   15     // 1.3.2: inside that window, ONE pulse shorter than this is contact bounce: ignored
+                                // without using up the spring-back check
 
 LV_FONT_DECLARE(font_clock80);
 
@@ -510,7 +514,7 @@ static void haptic_pulses(int n) {
 // ---------- Knob (two direction switches) ----------
 // Sampled every 3 ms; a detent counts when the pin goes back HIGH after a long enough LOW
 static volatile int32_t knob_steps = 0;
-static volatile uint16_t knob_log[16];        // pulse lengths for the serial log (0x4000 = UP pin, 0x8000 = ignored)
+static volatile uint16_t knob_log[16];        // pulse lengths for the serial log (0x4000 = UP pin, 0x8000 = ignored, 0x2000 = spring-back, 0x1000 = bounce; length up to 4095 ms)
 static volatile uint32_t knob_log_t[16];      // when that pulse ended (ms) - gaps between detents (Toy speed)
 static volatile uint8_t knob_log_w = 0;
 
@@ -518,6 +522,8 @@ static void knob_timer_cb(void *) {
   static uint16_t low_ms[2] = {0, 0};
   static uint32_t last_ok[2] = {0, 0};
   static uint32_t pending[2] = {0, 0};          // time of an ignored short pulse - a second one soon after = fast spin
+  static uint32_t lone_t[2] = {0, 0};           // 1.3.2: time of a lone slow detent - the next pulse may be its spring-back
+  static bool jit_used[2] = {false, false};     // 1.3.2: one bounce pulse already ignored in that window
   const int pins[2] = {KNOB_DOWN, KNOB_UP};
   for (int k = 0; k < 2; k++) {
     if (digitalRead(pins[k]) == LOW) {
@@ -525,8 +531,15 @@ static void knob_timer_cb(void *) {
     } else if (low_ms[k]) {
       uint32_t now = millis();
       int n = 0;
+      bool back = false, jit = false;
       if (low_ms[k] >= KNOB_RUN_LOW_MS) {
-        if (last_ok[k] && now - last_ok[k] < KNOB_RUN_GAP_MS) n = 1;                // still turning
+        if (last_ok[k] && now - last_ok[k] < KNOB_RUN_GAP_MS) {                    // still turning
+          if (lone_t[k] && now - lone_t[k] < KNOB_BACK_MS) {
+            if (low_ms[k] < KNOB_JITTER_MS && !jit_used[k]) jit = jit_used[k] = true;  // contact bounce: ignore, keep the check
+            else back = true;                                                       // sprang back from a half-turned detent
+          }
+          else n = 1;                                                               // from the third pulse on: count as before
+        }                                                                           // (a fast spin loses at most two pulses)
         else if (pending[k] && now - pending[k] < KNOB_RUN_GAP_MS                    // two short pulses = fast spin started.
                  && low_ms[k] < KNOB_MIN_LOW_MS) n = 2;                             // A long second pulse is one slow detent
                                                                                     // after a brush / contact bounce -> 1 (was 2)
@@ -534,8 +547,11 @@ static void knob_timer_cb(void *) {
         else pending[k] = now;                                                      // single brush = hold back
       }
       bool ok = n > 0;
-      if (ok) { knob_steps += k ? n : -n; last_ok[k] = now; pending[k] = 0; }
-      knob_log[knob_log_w & 15] = (low_ms[k] & 0x3FFF) | (k ? 0x4000 : 0) | (ok ? 0 : 0x8000);
+      bool lone = ok && n == 1 && !(last_ok[k] && now - last_ok[k] < KNOB_RUN_GAP_MS);   // one slow detent, not mid-turn
+      if (ok) { knob_steps += k ? n : -n; last_ok[k] = now; pending[k] = 0; lone_t[k] = lone ? now : 0; jit_used[k] = false; }
+      if (back) { last_ok[k] = now; pending[k] = 0; lone_t[k] = 0; }                // still "turning" for the next pulse
+      uint16_t lw = low_ms[k] > 0x0FFF ? 0x0FFF : low_ms[k];
+      knob_log[knob_log_w & 15] = lw | (k ? 0x4000 : 0) | (ok ? 0 : 0x8000) | (back ? 0x2000 : 0) | (jit ? 0x1000 : 0);
       knob_log_t[knob_log_w & 15] = now;
       knob_log_w = knob_log_w + 1;
       low_ms[k] = 0;
@@ -2745,9 +2761,9 @@ void loop() {
     log_r++;
     uint32_t gap = log_prev_t ? t - log_prev_t : 0;
     log_prev_t = t;
-    unsigned low = e & 0x3FFF;
+    unsigned low = e & 0x0FFF;
     bool ign = e & 0x8000;
-    DLog.printf("[knob] pin %d low %ums gap %lums%s\n", (e & 0x4000) ? KNOB_UP : KNOB_DOWN, low, (unsigned long)gap, ign ? " (ignored)" : "");
+    DLog.printf("[knob] pin %d low %ums gap %lums%s\n", (e & 0x4000) ? KNOB_UP : KNOB_DOWN, low, (unsigned long)gap, (e & 0x2000) ? " (ignored, back)" : (e & 0x1000) ? " (ignored, bounce)" : ign ? " (ignored)" : "");
     if (toy_now) {                             // Toy: ignored pulses count towards speed (very fast turns give short pulses)
       if (ign) { toy_run_ign++; toy_mark(1, t, (e & 0x4000) ? 1 : -1); }
       else if ((int)low < toy_run_minlow) toy_run_minlow = low;

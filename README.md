@@ -302,6 +302,8 @@ Make it your own cat.
 
 Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 
+- **1.3.2** — **one click = one step**: a click that doesn't quite pass the detent springs back and closed the switch
+  twice (two Shorts skipped, a jump in Excel). That second pulse is now ignored. Update with the app.bin, no re-pairing.
 - **1.3.0 + PC agent 0.6.0** — **your own mode list and Scroll direction**: reorder and hide modes, reverse Scroll
   (vertical / horizontal separately) and pick the two Scroll colours. Kept on the knob; set in the agent's settings
   window (**Knob** button) or, without the agent, with a direction button on the Scroll screen. No re-pairing,

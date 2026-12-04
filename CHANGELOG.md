@@ -9,6 +9,29 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.3.2 — 2026-12-04
+
+### Firmware
+- **Fix: one knob click could scroll two steps** (two Shorts skipped, a jump in Excel). If a click does not quite pass
+  the detent, the knob springs back — and the direction switch closes a second time on the way back, on the **same**
+  pin, 114–234 ms after the first pulse and just as long (39–180 ms). Measured: casual one-clicks counted 2+ steps
+  about 1 in 3 times (careful ones about 1 in 30). Now, after a lone slow detent, one more pulse on the same pin within
+  250 ms is ignored as spring-back. From the third pulse on, counting is as before.
+- **Contact bounce** (a pulse under 15 ms) inside that 250 ms window is ignored once without using up the spring-back
+  check — otherwise a bounce could take its place and the real spring-back would be counted.
+- The cost: two deliberate clicks within 250 ms count as one, and a fast spin that starts with a slow detent loses at
+  most two pulses. Applies to every mode (volume, scroll, timer...). In the serial log these pulses show as
+  `(ignored, back)` / `(ignored, bounce)`.
+- 1.3.1 was a development build (spring-back only) and was not published.
+- Same Bluetooth descriptor and settings as 1.3.0 — update with `knob-1.3.2-app.bin`, no re-pairing.
+
+**한국어 요약:** 노브 한 칸에 두 칸 가던 것 고침 (쇼츠 두 개 넘어감, 엑셀에서 튕김). 한 칸을 다 못 넘기고 반발로
+돌아올 때 같은 핀이 한 번 더 닫힘 (첫 펄스 뒤 114~234ms) → 천천히 한 칸 뒤 250ms 안 같은 핀 펄스 하나는 버림.
+그 창 안 15ms 미만 떨림 하나는 이 자리를 안 쓰고 버림. 대가: 250ms 안 일부러 두 칸 = 한 칸, 빠른 돌림 첫 두 펄스까지 덜 셈.
+1.3.1 은 공개 안 함. 블루투스·설정 1.3.0 과 같음, app.bin 으로 업데이트 (다시 묶기 필요 없음).
+
+---
+
 ## 1.3.0 + PC agent 0.6.0 — 2026-12-03
 
 ### Firmware
