@@ -163,7 +163,7 @@ PC 가 바꿀 수 *있는* 것 (1.3.0): 정해진 꼴의 설정 보고서 하나
 
 기본은 꺼져 있습니다. 켜려면:
 
-1. `knob/secrets.example.h` 를 `knob/secrets.h` 로 복사하고 Wi-Fi 와 `HTTP_URL` 을 채웁니다. **`secrets.h` 는 git 이 무시합니다 — 절대 커밋하지 마세요.**
+1. `knob/secrets.example.h` 를 `knob/secrets.h` 로 복사하고 Wi-Fi 와 `HTTP_URL` 을 채웁니다 (`HTTP_URL` 이 없으면 HTTP 모드도 없음). **`secrets.h` 는 git 이 무시합니다 — 절대 커밋하지 마세요.**
 2. `knob/knob.ino` 에서 `#define KNOB_WIFI 1` 로 바꾸고 빌드합니다.
 
 목록 끝에 **HTTP** 모드가 생깁니다. 돌리면 `POST HTTP_URL` 로 `{"event":"turn","delta":-3}`, 탭하면 `{"event":"tap"}` 을 보냅니다
@@ -182,6 +182,32 @@ Home Assistant [웹훅 트리거](https://www.home-assistant.io/docs/automation/
 - **Wi-Fi 비밀번호, `HTTP_URL`, 인증 헤더는 빌드한 바이너리 안에 들어갑니다** (다이얼 플래시에도 있어 USB 로 읽힘).
   내 `secrets.h` 로 빌드한 바이너리를 남에게 주지 마세요. URL 속 웹훅 ID·토큰도 비밀값입니다 —
   다이얼을 잃어버리면 Wi-Fi 비밀번호를 바꾸고 웹훅·토큰을 폐기하세요.
+
+### 선택: 지금 곡 (내 서버에서 앨범 커버)
+
+기본은 꺼져 있습니다. 곡이 나오는 동안 대기 화면이 고양이 대신 앨범 커버·곡명·가수가 됩니다
+(마지막으로 만진 뒤 4초, 그 뒤로 계속 떠 있음). 터치는 화면만 내리고, 돌리면 내리면서 바로 동작합니다.
+다이얼은 음악 서비스를 모릅니다: 아래 형식을 말하는 **작은 서버를 직접 돌려야** 합니다 (예시 서버는 없음).
+한글·영문이 보입니다 (글꼴: 나눔고딕 일부 = ASCII + 자주 쓰는 한글 2,350자; 그 밖의 글자는 빈칸).
+
+1. `knob/secrets.h` (`secrets.example.h` 복사) 에 Wi-Fi 와 `NP_BASE_URL`, 서버가 키를 원하면 `NP_KEY_HEADER` / `NP_KEY` 를 적습니다.
+2. `knob/knob.ino` 에서 `#define KNOB_WIFI 1`, `#define KNOB_NOW_PLAYING 1` 로 바꾸고 빌드합니다.
+   `HTTP_URL` 은 선택입니다: 없으면 HTTP 모드가 생기지 않습니다.
+
+서버 형식 (다이얼이 먼저 연결, 다이얼에서 듣는 포트 없음):
+
+| | |
+|---|---|
+| 이벤트 | `GET {NP_BASE_URL}/events`, `Accept: text/event-stream` (HTTP/1.0 으로 보내니 조각(chunked) 없이 답하세요). 열어 둡니다. `:` 로 시작하는 줄은 무시 — 30초에 한 번은 `: ping` 을 보내세요, 다이얼은 40초 조용하면 다시 연결합니다 |
+| 곡 | `data: {"op":"track","title":"…","artist":"…","where":"…","cover":"<id>"}` (UTF-8, 한 줄). 바이트 한도: 제목 99, 가수 71, where 15, cover id 19 — 넘치면 글자 경계에서 자름. `"title":""` = 재생 없음. `where` 는 가수 뒤에 붙음 (예: `Kitchen`). `"cover":""` = 커버 없음 (어두운 원). 모르는 `op` 는 무시 |
+| 연결 직후 | **지금 곡을 바로 한 번 보내세요** (연결이 끊기면 다이얼은 곡을 잊음) |
+| 커버 | `GET {NP_BASE_URL}/cover/<id>` → `Content-Length` 와 함께 정확히 **64,800 바이트**: 180×180 RGB565, 리틀엔디언, 줄 순서. 크기 맞추기는 서버가, 원 가리기는 다이얼이 합니다. 모르는 id → 404. 실패한 커버는 30초 뒤 다시 시도 |
+| 키 | `NP_KEY_HEADER` 를 정하면 모든 요청에 `NP_KEY_HEADER: NP_KEY` 를 붙임 |
+
+받은 것은 커버 화면만 바꿉니다 — USB·블루투스 입력이 되지 않습니다. `http://` 만, 배터리일 때, '비밀값이 바이너리에 들어감'
+같은 주의는 HTTP 모드와 같습니다.
+
+나중을 위해 예약 (아직 처리 안 함): 벤더 HID 출력 보고서 byte0 **4** (곡 글자) 와 **5** (커버 조각) — PC agent 출처용.
 
 ### 시리얼 명령
 

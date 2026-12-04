@@ -171,7 +171,7 @@ on a connected PC can send it (no admin rights needed), but it can never change 
 
 Off by default. To turn it on:
 
-1. Copy `knob/secrets.example.h` to `knob/secrets.h` and fill in Wi-Fi and `HTTP_URL`. **`secrets.h` is git-ignored — never commit it.**
+1. Copy `knob/secrets.example.h` to `knob/secrets.h` and fill in Wi-Fi and `HTTP_URL` (no `HTTP_URL` = no HTTP mode). **`secrets.h` is git-ignored — never commit it.**
 2. In `knob/knob.ino` set `#define KNOB_WIFI 1` and build.
 
 A mode **HTTP** appears at the end of the list. Turning sends `POST HTTP_URL` with `{"event":"turn","delta":-3}`,
@@ -191,6 +191,33 @@ What was tested, and what is up to you:
 - **Your Wi-Fi password, `HTTP_URL` and auth header are inside the built binary** (and on the knob's flash,
   readable over USB). Do not share a binary you built with your `secrets.h`. A webhook ID or token in the URL is a secret too —
   if the knob is lost, change the Wi-Fi password and revoke the webhook / token.
+
+### Optional: Now playing (album cover from your own server)
+
+Off by default. While something plays, the idle screen shows the album cover, title and artist instead of the cat
+(4 s after you last touched the knob; it stays up). A touch only takes it down, a turn takes it down and acts at once.
+The knob does not know any music service: **you run a small server** that speaks the format below
+(no example server is included). Korean and Latin text is shown (font: NanumGothic subset = ASCII + the 2,350 common Hangul syllables; other characters show as blanks).
+
+1. In `knob/secrets.h` (copy `secrets.example.h`) set Wi-Fi and `NP_BASE_URL`, plus `NP_KEY_HEADER` / `NP_KEY` if your server wants a key.
+2. In `knob/knob.ino` set `#define KNOB_WIFI 1` and `#define KNOB_NOW_PLAYING 1`, then build.
+   `HTTP_URL` is optional: without it there is no HTTP mode.
+
+The server format (the knob connects out; nothing listens on the knob):
+
+| | |
+|---|---|
+| Events | `GET {NP_BASE_URL}/events` with `Accept: text/event-stream` (sent as HTTP/1.0, so answer without chunked encoding). Keep it open. Lines starting with `:` are ignored — send `: ping` at least every 30 s, the knob reconnects after 40 s of silence |
+| Track | `data: {"op":"track","title":"…","artist":"…","where":"…","cover":"<id>"}` (UTF-8, one line). Limits in bytes: title 99, artist 71, where 15, cover id 19 — longer text is cut at a character boundary. `"title":""` = nothing playing. `where` is shown after the artist (e.g. `Kitchen`). `"cover":""` = no cover (a dark disc is shown). Unknown `op`s are ignored |
+| On connect | **Send the current track right away** (the knob forgets the track when the link drops) |
+| Cover | `GET {NP_BASE_URL}/cover/<id>` → exactly **64,800 bytes** with a `Content-Length`: 180×180 RGB565, little-endian, row by row. Your server resizes; the knob masks it to a circle. Unknown id → 404. A failed cover is retried after 30 s |
+| Key | If `NP_KEY_HEADER` is set, every request carries `NP_KEY_HEADER: NP_KEY` |
+
+What arrives only changes the cover screen — never USB or Bluetooth input. The same `http://`-only, battery and
+"secrets are in the binary" notes as the HTTP mode apply.
+
+Reserved for later (not handled yet): vendor HID output report byte0 **4** (track text) and **5** (cover piece),
+for a possible PC-agent source.
 
 ### Serial commands
 

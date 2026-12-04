@@ -57,6 +57,7 @@ def parse(data):
 # body (b4..b28): format 1 . reverse bits (1 vertical, 2 horizontal) . n . kinds[16] . RGB vertical . RGB horizontal.
 # In reply = kind 5: b1 result . b2 seq . b3 1 . body . b29 count . b30 kinds of the firmware [16] . b46 fw text [12] . b62 sum.
 # The knob checks everything and keeps the values (its NVS); it never takes keys or actions, and BT cannot be hidden.
+# Out b0 4 (track text) and 5 (cover piece) are reserved for a possible now-playing source - the knob does not handle them yet.
 EV_SETTINGS = 5
 SET_READ, SET_WRITE = 2, 3
 SET_FMT = 1
