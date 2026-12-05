@@ -301,6 +301,9 @@ Make it your own cat.
 
 Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 
+- **1.4.0** — **optional now playing**: with a build that turns it on, the idle screen shows the album cover, title and
+  artist from your own server over Wi-Fi ([docs/wifi.md](docs/wifi.md)). The release binaries leave it off and behave
+  like 1.3.2. Update with the app.bin, no re-pairing.
 - **1.3.2** — **one click = one step**: a click that doesn't quite pass the detent springs back and closed the switch
   twice (two Shorts skipped, a jump in Excel). That second pulse is now ignored. Update with the app.bin, no re-pairing.
 - **1.3.0 + PC agent 0.6.0** — **your own mode list and Scroll direction**: reorder and hide modes, reverse Scroll

@@ -12,7 +12,7 @@ both **outgoing only** (nothing listens on the knob, there is no OTA and no web 
 
 What comes back over Wi-Fi only changes what the screen shows. It never becomes USB or Bluetooth input.
 
-Numbers in this page are from firmware 1.3.2 + now playing (`knob/knob.ino`, `knob/modes.h`). The release build (both switches 0) is 1.30 MB; the app partition is 6 MB.
+Numbers in this page are from firmware 1.4.0 with now playing on (`knob/knob.ino`, `knob/modes.h`). The release build (both switches 0) is 1.30 MB; the app partition is 6 MB.
 
 ## 1. Turning it on
 

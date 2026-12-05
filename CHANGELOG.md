@@ -9,6 +9,34 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.0 — 2026-12-05
+
+### Firmware
+- **New, optional: now playing.** While something plays, the idle screen shows the album cover (round), title and
+  artist instead of the cat — 4 s after you last touched the knob. A touch only takes it down, a turn takes it down and
+  acts at once. Source = **your own small server** on the home network over Wi-Fi: the knob keeps one server-sent event
+  stream open and fetches each new cover (180 x 180 RGB565). The knob knows no music service, and no example server is
+  included. Format, timings, security notes and troubleshooting: [docs/wifi.md](docs/wifi.md).
+- **Two build switches**, both off in the release binaries: `KNOB_NOW_PLAYING` (cover screen + Korean font) and
+  `KNOB_WIFI`. With both off the firmware behaves exactly like 1.3.2 (same symbols, same size).
+- **Wi-Fi builds: the HTTP mode now appears only when `HTTP_URL` is set** in `secrets.h` (before: always with
+  `KNOB_WIFI 1`). Setting `KNOB_WIFI 1` with neither `HTTP_URL` nor `NP_BASE_URL` stops the build with a message.
+- Text is cut at UTF-8 character boundaries; Korean titles use a NanumGothic subset (`font_kr20.c`, SIL OFL 1.1 —
+  see `THIRD_PARTY_NOTICES.md`).
+- Reserved, not handled yet: vendor HID output report byte0 **4** (track text) and **5** (cover piece), for a possible
+  later source where the PC agent sends now-playing over USB / Bluetooth.
+- Docs: the Wi-Fi part of the README moved to [docs/wifi.md](docs/wifi.md) / [docs/wifi.ko.md](docs/wifi.ko.md).
+- Same Bluetooth descriptor and settings as 1.3.0 — update with `knob-1.4.0-app.bin`, no re-pairing.
+
+**한국어 요약:** 새 기능 (선택): 곡 표시 — 음악이 나오는 동안 대기 화면이 고양이 대신 앨범 커버 (둥글게)·제목·가수
+(마지막 조작 4초 뒤). 터치는 커버만 내리고, 노브는 내리면서 바로 동작. 정보는 **직접 만든 집 안 서버** 에서 Wi-Fi 로
+받음 (SSE 하나 + 새 커버마다 180×180 RGB565). 예시 서버는 없음. 규격·보안·문제 찾기 = [docs/wifi.ko.md](docs/wifi.ko.md).
+빌드 스위치 둘 (`KNOB_NOW_PLAYING`·`KNOB_WIFI`), Release bin 은 둘 다 꺼져 있어 1.3.2 와 똑같이 동작.
+Wi-Fi 빌드는 이제 `HTTP_URL` 이 있을 때만 HTTP 모드가 나옴. 한글 글꼴 = 나눔고딕 일부 (OFL). HID 출력 4·5 번은
+나중 PC agent 출처용으로 예약. 블루투스·설정 1.3.0 과 같음, app.bin 으로 업데이트 (다시 묶기 필요 없음).
+
+---
+
 ## 1.3.2 — 2026-12-04
 
 ### Firmware
