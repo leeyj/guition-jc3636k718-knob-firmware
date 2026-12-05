@@ -342,6 +342,12 @@ Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
 - **1.1.0** — optional Wi-Fi + HTTP mode.
 - **1.0.0** — first release.
 
+## Write-up (Korean)
+
+How this firmware was made — the wrong pins, the BadUSB question, knob feel, the PC agent and more — is written up as a
+blog series in Korean: [blog.carls-dev.org](https://blog.carls-dev.org/#knob). There is no English version; the code,
+CHANGELOG and docs in this repo are the English reference.
+
 ## License
 
 MIT — see `LICENSE`. A few bundled files keep their own licenses (Espressif driver: Apache-2.0, font: OFL 1.1,

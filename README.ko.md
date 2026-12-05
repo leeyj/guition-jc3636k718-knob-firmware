@@ -326,6 +326,11 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 - **1.1.0** — 선택 Wi-Fi + HTTP 모드.
 - **1.0.0** — 첫 공개.
 
+## 만든 이야기 (블로그)
+
+핀 찾기, USB 보안, 손맛, PC agent 등 이 펌웨어를 만든 과정은 블로그 연재로 적고 있습니다:
+[blog.carls-dev.org](https://blog.carls-dev.org/#knob)
+
 ## 라이선스
 
 MIT — `LICENSE` 참고. 함께 들어 있는 몇 파일은 원래 라이선스를 따릅니다 (Espressif 드라이버: Apache-2.0, 글꼴: OFL 1.1,
