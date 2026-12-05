@@ -21,7 +21,7 @@
  *   - Haptics: DRV2605L in LRA mode, a tick when a finger lands, per-mode effects and "end stop" bumps
  *   - Idle face: a cat that blinks and looks around (face_cat.c + eyes drawn in code)
  *   - Optional now playing (KNOB_NOW_PLAYING 1, off by default): while a track plays, the idle screen is the
- *     album cover + title + artist instead of the cat. Source = your own server over Wi-Fi (README "Now playing")
+ *     album cover + title + artist instead of the cat. Source = your own server over Wi-Fi (docs/wifi.md)
  *   - Battery: 5-step symbol at the bottom, version + voltage under the mode list. When the PC is not holding
  *     the USB link -> dim after 30 s, deep sleep after 3 min, knob or touch wakes it. Logs how long the last
  *     battery run lasted ("bat 5h12m", boot log) and a discharge curve (serial 'v')
@@ -319,7 +319,7 @@ static volatile bool face_wake_req = false;
 static uint32_t last_knob_t = 0;               // last detent (TAP_AFTER_KNOB_MS)
 
 #if KNOB_NOW_PLAYING
-// ---------- Now playing: model (README "Now playing") ----------
+// ---------- Now playing: model (docs/wifi.md) ----------
 // A source (Wi-Fi now; a PC agent over HID could be another) calls np_* from its own task and never touches
 // LVGL, HID or NVS. Call begin / write / end of one cover from one task. The screen (cover_*) reads the model
 // in loop() only. Text = UTF-8 as sent, cut at a character boundary. Cover = COVER_PX x COVER_PX RGB565
@@ -1328,7 +1328,7 @@ static void np_mask_circle(uint8_t *p) {
 #endif
 
 #if KNOB_NP_WIFI
-// ---------- Now playing source: your server over Wi-Fi (README "Now playing") ----------
+// ---------- Now playing source: your server over Wi-Fi (docs/wifi.md) ----------
 // The knob connects out, nothing listens: GET {NP_BASE_URL}/events = a server-sent event stream kept open,
 // GET {NP_BASE_URL}/cover/<id> for each new cover. Unknown ops are ignored. What arrives only changes the
 // cover screen (np_*), never USB / Bluetooth input
