@@ -49,7 +49,7 @@
  * Build: see README (Arduino IDE or arduino-cli, ESP32 core 3.3.x, LVGL 9.2.2 with lvgl_config/lv_conf.h)
  */
 
-#define FW_VERSION "1.4.0"
+#define FW_VERSION "1.4.1"
 #define KNOB_WIFI 0             // 1 = Wi-Fi (needs secrets.h): HTTP mode if HTTP_URL is set, now-playing source if NP_BASE_URL is set
 #define KNOB_NOW_PLAYING 0      // 1 = now-playing screen (album cover + title, Korean font). Source: KNOB_WIFI 1 + NP_BASE_URL
 
@@ -676,16 +676,35 @@ static const char *bt_addr_str(const ble_addr_t &a) {      // for logs (called f
   return o;
 }
 
-static void bt_drop(const char *why) {           // drop the current link (not twice for the same link)
+// A link we decided to drop: bt_loop asks again every BT_DROP_RETRY_MS until it is gone (1.4.1 - a terminate
+// right after an early encryption was sometimes not acted on, and that host then held the only link)
+static volatile bool bt_drop_want = false;
+#define BT_DROP_RETRY_MS 500
+static void bt_drop(const char *why) {           // drop the current link (asks again at most every BT_DROP_RETRY_MS)
+  // "Same link" = same handle AND same connect time: NimBLE reuses handle numbers, so a host that reconnects
+  // within 3 s gets the same handle - matching the handle alone skipped the drop of that new link (1.4.1)
   static uint16_t sent = BT_NONE;
-  static uint32_t sent_t = 0;
+  static uint32_t sent_t = 0, sent_conn_t = 0;
   uint16_t c = bt_conn;
   if (c == BT_NONE) return;
   bt_ready = false;
-  if (c == sent && millis() - sent_t < 3000) return;
-  sent = c; sent_t = millis();
-  ble_gap_terminate(c, BLE_ERR_REM_USER_CONN_TERM);
-  DLog.printf("[bt] drop %u (%s)\n", (unsigned)c, why);
+  bt_drop_want = true;
+  bool again = c == sent && bt_conn_t == sent_conn_t;
+  if (again && millis() - sent_t < BT_DROP_RETRY_MS) return;
+  sent = c; sent_t = millis(); sent_conn_t = bt_conn_t;
+  int rc = ble_gap_terminate(c, BLE_ERR_REM_USER_CONN_TERM);
+  if (again) DLog.printf("[bt] drop %u again (%s) rc %d\n", (unsigned)c, why, rc);
+  else if (rc) DLog.printf("[bt] drop %u (%s) - terminate rc %d, will retry\n", (unsigned)c, why, rc);
+  else       DLog.printf("[bt] drop %u (%s)\n", (unsigned)c, why);
+}
+
+// A new link is about to take bt_conn while the tracked one is still being dropped (two hosts reconnecting at
+// once - NimBLE accepts more than one link). End the old one now, or it lives on untracked (1.4.1)
+static void bt_drop_replaced(uint16_t h) {
+  uint16_t old = bt_conn;
+  if (old == BT_NONE || old == h || !bt_drop_want) return;
+  int rc = ble_gap_terminate(old, BLE_ERR_REM_USER_CONN_TERM);
+  DLog.printf("[bt] drop %u (replaced by %u) rc %d\n", (unsigned)old, (unsigned)h, rc);
 }
 
 class BtServerCb : public BLEServerCallbacks {
@@ -693,18 +712,20 @@ class BtServerCb : public BLEServerCallbacks {
     // On a bonded reconnect the encryption event often arrives first and already took this handle -
     // then keep its ready/pin state
     bool early = bt_conn == d->conn_handle;
+    if (!early) bt_drop_replaced(d->conn_handle);
     bt_conn = d->conn_handle;
     if (!early) {
       bt_conn_t = millis();
       bt_ready = false;
       bt_pin_ok = false;
+      bt_drop_want = false;                      // a new link starts clean
     }
     bt_adv = false;                              // advertising stops by itself once connected
     bt_seq = bt_seq + 1;
     DLog.printf("[bt] connect %u from %s\n", (unsigned)d->conn_handle, bt_addr_str(d->peer_ota_addr));
   }
   void onDisconnect(BLEServer *, ble_gap_conn_desc *d) override {
-    if (d->conn_handle == bt_conn) { bt_conn = BT_NONE; bt_ready = false; }
+    if (d->conn_handle == bt_conn) { bt_conn = BT_NONE; bt_ready = false; bt_drop_want = false; }
     bt_pin_ok = false;                           // on reconnect the encryption event can arrive before onConnect
     bt_adv = false;
     bt_seq = bt_seq + 1;
@@ -746,6 +767,7 @@ class BtSecCb : public BLESecurityCallbacks {
         bt_conn = d->conn_handle;
         bt_conn_t = millis();
         bt_ready = false;
+        bt_drop_want = false;                    // a new link starts clean
         bt_adv = false;
         DLog.printf("[bt] early encryption on %u - handle taken\n", (unsigned)d->conn_handle);
       }
@@ -910,6 +932,13 @@ static int bt_gap_event(struct ble_gap_event *ev, void *) {
     else if (h == bt_h_agent) bt_sub_agent = v;
     DLog.printf("[bt] subscribe handle %u = %u (%s)\n", (unsigned)h, (unsigned)v,
                 h == bt_h_cc ? "consumer" : h == bt_h_wheel ? "wheel" : h == bt_h_agent ? "agent" : h == bt_h_bat ? "battery" : "other");
+  } else if (ev->type == BLE_GAP_EVENT_DISCONNECT) {
+    // The library's onDisconnect is not called for a link it never saw in onConnect (encryption came first and
+    // bt_drop ended it) -> bt_conn stayed set, the next link on the same handle looked like that old one and was
+    // never dropped (1.4.1). NimBLE reports every disconnect here
+    uint16_t h = ev->disconnect.conn.conn_handle;
+    if (h == bt_conn) { bt_conn = BT_NONE; bt_ready = false; bt_pin_ok = false; bt_adv = false; bt_drop_want = false; bt_seq = bt_seq + 1; }
+    DLog.printf("[bt] link down %u (reason 0x%x)\n", (unsigned)h, (unsigned)ev->disconnect.reason);
   } else if (ev->type == BLE_GAP_EVENT_MTU) {   // the 63-byte Radial In needs MTU >= 66 to go in one notification
     DLog.printf("[bt] mtu %u (conn %u)%s\n", (unsigned)ev->mtu.value, (unsigned)ev->mtu.conn_handle,
                 ev->mtu.value < AGENT_REPORT_SIZE + 3 ? " - too small for Radial report" : "");
@@ -2079,6 +2108,8 @@ static void bt_loop() {
   // connected but not encrypted / not the selected host -> drop (not while pairing)
   if (bt_conn != BT_NONE && !bt_ready && bt_pin_st == 0 && bt_pair_slot < 0 && now - bt_conn_t > BT_ENC_TIMEOUT_MS)
     bt_drop("no encryption / not selected");
+  // a link we already decided to drop is still there -> ask again (bt_drop paces itself)
+  if (bt_drop_want && bt_conn != BT_NONE) bt_drop("retry");
   // USB came up -> drop BLE (right after pairing, give Windows a moment to finish setup)
   if (usb_ok_now && bt_pair_slot < 0 && bt_conn != BT_NONE && bt_ready && (int32_t)(bt_keep_until - now) <= 0)
     bt_drop("USB mounted");

@@ -305,6 +305,8 @@ Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
   Windows popup menu), Chrome tab switches are no longer missed, the selected slot is a lighter wedge + thicker arc
   with **colours you pick** (`sel_arc_color` / `sel_fill_color`), and `build_exe.bat` no longer deletes your
   `config.json` when rebuilding.
+- **1.4.1** — **pairing fix**: another paired computer that kept reconnecting could hold the knob during the pairing
+  window, so the new device never listed it. Now every other host is dropped. Update with the app.bin, no re-pairing.
 - **1.4.0** — **optional now playing**: with a build that turns it on, the idle screen shows the album cover, title and
   artist from your own server over Wi-Fi ([docs/wifi.md](docs/wifi.md)). The release binaries leave it off and behave
   like 1.3.2. Update with the app.bin, no re-pairing.

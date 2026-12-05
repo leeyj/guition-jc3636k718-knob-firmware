@@ -9,6 +9,38 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.1 — 2026-12-06
+
+### Firmware
+- **Fix: while pairing, another paired computer could hold the knob so the new device never saw it.** During the
+  pairing window the knob drops every host except the one being paired, but with several paired hosts reconnecting
+  (here a laptop and a desktop, dozens of times a minute) some of them stayed connected until the window closed. While
+  connected the knob does not advertise, so the device you were pairing did not list it. Three causes, all fixed:
+  - A host that reconnected within 3 s got the same connection handle back, and the "don't drop the same link twice"
+    guard matched on the handle alone, so the new link was never dropped. Same link now = same handle **and** same
+    connect time.
+  - When encryption finished before the connect callback and the knob dropped that link, the library never reported
+    the disconnect, so the knob kept believing it was connected. Disconnects are now taken from NimBLE directly
+    (log `[bt] link down`).
+  - A drop right after early encryption was sometimes refused by the stack (`rc 7`). A link the knob decided to drop
+    is now asked again every 0.5 s until it is gone (log `[bt] drop N again`), and if a second host connects in the
+    meantime the old link is ended before the new one is tracked (`[bt] drop N (replaced by M)`).
+- Tested on a knob with three paired hosts, a 60 s pairing window and two of them reconnecting all the time: every
+  reconnect was dropped and the knob kept advertising (before: one host held the link for 49-57 s).
+- Same Bluetooth descriptor and settings as 1.3.0 — update with `knob-1.4.1-app.bin`, no re-pairing.
+- Workaround for 1.4.0 and older: turn off Bluetooth on your other paired computers while pairing a new one.
+
+**한국어 요약:** 고침: 묶는 동안 다른 묶인 컴퓨터가 다이얼을 붙잡아 새 기기 목록에 다이얼이 안 뜨던 것. 묶인 기기
+여럿이 계속 다시 붙으면 일부가 페어링 창이 끝날 때까지 연결을 잡았고, 그동안 다이얼은 광고를 멈춤. 원인 셋 모두 고침 —
+① 3초 안에 다시 붙으면 같은 연결 번호를 받는데 "같은 연결 두 번 안 끊기" 가 번호만 봐서 새 연결을 안 끊음 → 번호 +
+연결 시각으로 ② 암호화가 먼저 끝난 연결을 끊으면 라이브러리가 끊김을 안 알려 줘 연결된 줄 앎 → NimBLE 끊김 사건을
+직접 받음 (`[bt] link down`) ③ 그 직후 끊기가 거절될 때가 있음 (`rc 7`) → 끊기로 한 연결은 0.5초마다 다시
+(`drop N again`), 그 사이 다른 기기가 붙으면 옛 연결부터 끊음 (`replaced by`). 묶인 기기 셋·계속 다시 붙는 둘로
+시험: 매번 끊기고 광고 유지 (전: 한 기기가 49~57초 잡음). 블루투스·설정 1.3.0 과 같음, app.bin 으로 업데이트
+(다시 묶기 필요 없음). 1.4.0 이하 우회: 새 기기를 묶는 동안 다른 묶인 컴퓨터의 블루투스를 끄기.
+
+---
+
 ## PC agent 0.7.0 — 2026-12-05 (firmware unchanged, works with 1.3.0+)
 
 - **The menu belongs to the app it was opened for**, like a Windows popup menu: going to another app now closes a menu
