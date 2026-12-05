@@ -9,6 +9,31 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## PC agent 0.7.0 — 2026-12-05 (firmware unchanged, works with 1.3.0+)
+
+- **The menu belongs to the app it was opened for**, like a Windows popup menu: going to another app now closes a menu
+  the knob opened (adjust mode included) and the set switches at once. Before, the switch waited for the 3 s close, so
+  a tap in the newly clicked app could still send the old set's keys. A pinned menu leaves adjust mode and redraws
+  with the new set; only dragging it still makes the switch wait until you drop it.
+- **Fix: Chrome tab switches were sometimes missed** until the next app change. A taskbar click can be followed by a
+  late foreground event for the taskbar itself (about 9 ms after); the agent trusted that event and watched the wrong
+  window's title. It now asks Windows for the real foreground window each time; `agent.log` notes
+  `foreground event X is stale, now Y` when it happens.
+- **Selected slot stands out more**: a lighter wedge behind the icon plus a thicker rim arc (was a soft bubble and a
+  thin arc). Both colours are settings — top-level `sel_arc_color` (default `#0A84FF`, also the adjust-mode arc) and
+  `sel_fill_color` (default `#1E2C42`), and two colour pickers in the settings window (**General**). An existing
+  `config.json` without them gets the defaults.
+- **`build_exe.bat` keeps your files**: PyInstaller wipes `dist\desk_agent`, which deleted the `config.json`,
+  `usage_log.csv`, `agent.log` and `state.json` kept next to the exe. They are now moved aside and put back.
+
+**한국어 요약:** PC agent 0.7.0 (펌웨어 그대로). **메뉴는 연 앱의 것** — 다른 앱으로 가면 다이얼로 연 메뉴가 닫히고
+(조절 포함) 세트가 바로 바뀜 (전에는 3초 닫힘을 기다려, 새로 누른 앱에 옛 세트 키가 갈 수 있었음). 고정 메뉴는 조절만
+끝내고 새 세트로, 끌고 있을 때만 기다림. **크롬 탭 전환을 가끔 놓치던 것 고침** (작업 표시줄 클릭 뒤 늦게 온 알림을 믿었음
+→ 매번 지금 앞 창을 다시 물음). **고른 칸이 더 잘 보이게** — 밝힌 부채꼴 + 두꺼운 호, 색 둘 (`sel_arc_color`·
+`sel_fill_color`) 은 설정 화면 **전체** 에서 고름. **`build_exe.bat` 이 다시 빌드할 때 사용자 파일을 지우던 것 고침.**
+
+---
+
 ## 1.4.0 — 2026-12-05
 
 ### Firmware

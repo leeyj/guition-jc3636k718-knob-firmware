@@ -116,6 +116,11 @@ function renderGlobal() {
   $("g-idle").oninput = () => { cfg.idle_close_s = Number($("g-idle").value); markDirty(); renderInherit(); };
   $("g-size").value = cfg.size_px ?? 300;
   $("g-size").oninput = () => { cfg.size_px = Number($("g-size").value); markDirty(); };
+  // selected slot colors (defaults must match cfgcheck.DEFAULT_SEL_*)
+  for (const [id, key, def] of [["g-sel-arc", "sel_arc_color", "#0A84FF"], ["g-sel-fill", "sel_fill_color", "#1E2C42"]]) {
+    $(id).value = (cfg[key] ?? def).toLowerCase();
+    $(id).oninput = () => { cfg[key] = $(id).value.toUpperCase(); markDirty(); };
+  }
   const kt = () => (cfg.key_timing ||= {});
   const tidy = () => { if (cfg.key_timing && !Object.keys(cfg.key_timing).length) delete cfg.key_timing; };
   bindNum($("g-hold"), cfg.key_timing, "hold_ms", info.defaults.hold_ms);
