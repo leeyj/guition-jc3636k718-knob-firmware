@@ -2797,7 +2797,7 @@ static void power_loop() {
 
   // Serial commands (README "Serial commands"): z = sleep now, l / L = RAM log (last 32 KB / all), o = settings,
   // u = pretend USB is off (try the BLE path), b = start BLE now, m = memory, h = BLE report handles,
-  // s = screenshot (tools/screenshot.py)
+  // k = BLE bond store, v = battery discharge CSV, s = screenshot (tools/screenshot.py)
   bool force = false;
   while (Serial.available()) {
     int c = Serial.read();

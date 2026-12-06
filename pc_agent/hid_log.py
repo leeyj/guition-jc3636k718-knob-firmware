@@ -4,7 +4,7 @@
     python hid_log.py --list     # list the knob's HID collections and exit
 
 Report (firmware modes.h AGENT_*): 63 bytes, Report ID 6.
-    byte0 kind (1 turn, 2 tap) . byte1 delta int8 . byte2 seq (wraps) . byte3 format version . rest 0
+    byte0 kind (1 turn, 2 tap, 3 swipe, 4 vertical swipe, 5 settings reply) . byte1 delta int8 . byte2 seq (wraps) . byte3 format version . rest 0
 Needs `pip install hidapi` (module name `hid`).
 """
 import sys

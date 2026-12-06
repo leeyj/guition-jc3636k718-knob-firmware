@@ -121,7 +121,8 @@ knob (e.g. the Waveshare one). Use that board's own pins.
 - Bottom of the screen: a battery symbol (charging, or 5 steps; red at 1 step or less). Version and battery
   voltage (or `USB`) are under the mode list. The last battery run time (`bat 5h12m`) is in the boot log.
 - **On battery** (PC not holding the USB link): dims after 30 s, deep sleep after 3 min, knob or touch wakes it.
-- Tuning numbers (detent size, acceleration, haptic effects, colours, timeouts) are all in `knob/modes.h`.
+- Tuning numbers (scroll size, acceleration, haptic effects, colours, timeouts) are in `knob/modes.h`; knob debounce
+  timing, backlight level and the USB-power voltage are near the pins at the top of `knob/knob.ino`.
 
 ### Bluetooth (BLE HID)
 
@@ -296,6 +297,16 @@ Settings (mode, Bluetooth pairings) live in NVS and survive updates.
 `tools/face/cat.html` is the drawing (SVG). `python tools/face/make_face.py` renders it with headless Chrome into
 `knob/face_cat.c` (360×360 RGB565). The eyes are drawn by the firmware (`cat_eye` in `knob.ino`) so they can blink.
 Make it your own cat.
+
+## For developers
+
+Changing the firmware (by hand or with an AI tool)? Start here:
+
+- [docs/code-map.md](docs/code-map.md) — where things are in `knob.ino`, safety rules, NVS keys, the vendor HID
+  protocol, a full add-a-mode checklist, and the traps we already fell into
+- [docs/hardware.md](docs/hardware.md) — every pin including unused parts (audio, mic, microSD), memory budget
+- [docs/release-build.md](docs/release-build.md) — building a .bin to share without your user name or Wi-Fi
+  password inside it
 
 ## Changes
 

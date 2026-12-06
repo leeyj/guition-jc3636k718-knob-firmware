@@ -114,7 +114,8 @@ https://github.com/user-attachments/assets/61b5023d-73cf-4036-a18f-816baf54387e
 - 화면 아래: 배터리 기호 (충전 중, 또는 5칸 — 1칸 이하면 빨강). 버전·배터리 전압 (USB 면 `USB`) 은 모드 목록 아래에 있습니다.
   마지막 배터리 사용 시간 (`bat 5h12m`) 은 부팅 로그에 있습니다.
 - **배터리일 때** (PC 가 USB 를 안 잡을 때): 30초 뒤 어둡게, 3분 뒤 깊은 잠, 노브·터치로 깨어남.
-- 칸 크기·가속·진동 효과·색·시간 같은 숫자는 전부 `knob/modes.h` 에 있습니다.
+- 스크롤 양·가속·진동 효과·색·시간 같은 숫자는 `knob/modes.h` 에 있습니다. 노브 떨림 거르기 시간·백라이트 밝기·
+  USB 전원 판단 전압은 `knob/knob.ino` 위쪽 핀 정의 근처에 있습니다.
 
 ### 블루투스 (BLE HID)
 
@@ -284,6 +285,15 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 `tools/face/cat.html` 이 그림(SVG)입니다. `python tools/face/make_face.py` 가 헤드리스 Chrome 으로 그려
 `knob/face_cat.c` (360×360 RGB565) 를 만듭니다. 눈은 깜빡여야 해서 펌웨어가 직접 그립니다 (`knob.ino` 의 `cat_eye`).
 자기 고양이로 바꿔 보세요.
+
+## 고치려는 분께
+
+펌웨어를 고치려면 (직접이든 AI 도구로든) 여기부터 보세요:
+
+- [docs/code-map.md](docs/code-map.md) (영어) — `knob.ino` 지도, 지킬 안전 규칙, NVS 키, 벤더 HID 규격,
+  모드 추가 체크리스트 전체, 이미 밟은 함정
+- [docs/hardware.ko.md](docs/hardware.ko.md) — 안 쓰는 부품(오디오·마이크·microSD)까지 전체 핀, 메모리 예산
+- [docs/release-build.md](docs/release-build.md) (영어) — 나눌 .bin 에 내 사용자 이름·Wi-Fi 비밀번호가 안 들어가게 빌드하기
 
 ## 바뀐 것
 
