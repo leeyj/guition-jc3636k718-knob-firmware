@@ -73,10 +73,11 @@
 
 | | 크기 | 메모 |
 |---|---|---|
-| 내부 RAM | 시리얼 `m` 으로 확인 | 빠듯함. BLE 스택이 켜져 있는 동안 ≈ 83 KB 를 차지 |
+| 내부 RAM | 시리얼 `m` 으로 확인 | 빠듯함. 우리 기기에서 BLE 를 켜면 내부 RAM ≈ 83 KB 가 줄었음 (시리얼 `m` 전후) |
 | DMA 가능 내부 RAM | 작음 | LCD 그리기 버퍼 24줄 × 2 (각 17 KB). **키우지 말 것** — BLE 시작 실패나 USB 시리얼 먹통 |
 | PSRAM (옥탈) | 8 MB | LVGL 풀 (`lvgl_config/lv_conf.h`), RAM 로그 1 MB, Wi-Fi 작업 스택 |
 | 플래시 | 16 MB | `knob/partitions.csv`: NVS 20 KB · 앱 6 MB 하나 (OTA 없음) · `ffat` 9.9 MB (안 씀) · coredump 64 KB |
+| 앱 크기 | 1.4.1: 6 MB 중 1.30 MB | `KNOB_WIFI 0` Release 빌드. Wi-Fi 빌드는 잰 때(1.2.11) ≈ 0.65 MB 더 컸음 |
 
 시리얼 `m` 은 내부·DMA·PSRAM 여유와 내부 RAM 최저 여유를 보여 줍니다. 이상한 증상(흰·녹색 화면, BLE 안 켜짐,
 USB 시리얼 사라짐)이 나면 내부·DMA 최저 여유부터 보세요.

@@ -14,6 +14,8 @@ Wi-Fi build.
 
 ## 2. Steps
 
+Commands are bash (Git Bash on Windows works). Sizes for reference: 1.4.1 app.bin 1,297,072 B, full.bin 1,362,608 B.
+
 1. **Clean copy of the source** — not your working folder (no stray `secrets.h`, no uncommitted edits):
    ```
    git archive --format=tar -o src.tar HEAD
@@ -48,7 +50,8 @@ Wi-Fi build.
    ```
    No extra `merge-bin` options: the image header then keeps the bootloader's own flash settings (header bytes
    `e9 03 02`). `boot_app0.bin` at 0xe000 matches what the Arduino IDE writes; in our partition table that slot is
-   `phy_init`, which the default core does not read.
+   `phy_init`, which the core does not read (`CONFIG_ESP_PHY_INIT_DATA_IN_PARTITION` is not set in its `sdkconfig`).
+   Note: `full.bin` also covers the NVS area, so flashing it resets settings and Bluetooth pairings.
 8. **Checksums with LF line endings** (`sha256sum -c` fails on CRLF; PowerShell `Set-Content` writes CRLF):
    ```
    sha256sum knob-<ver>-app.bin knob-<ver>-full.bin > SHA256SUMS.txt

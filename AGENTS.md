@@ -16,7 +16,8 @@ Do not break these without the user saying so:
 - **Internal / DMA RAM is nearly full** because of BLE. Do not enlarge the LCD draw buffers; put big buffers in PSRAM.
   Keep BLE init before the display in `setup()`, keep `bleInUse()` and the USB CDC wait.
 - Changing the HID report descriptor or the GATT table makes every paired PC re-pair — say so in the change notes.
-- Handle a new mode explicitly in both the `loop()` knob branch and `tap_cb` (unhandled kinds fall through to Scroll).
+- Handle a new mode explicitly in the `loop()` knob branch, `tap_cb` and `apply_mode` (unhandled kinds behave like
+  Scroll). On a knob with a stored mode order a new mode starts hidden — see code-map.md §4.
 
 Checks after a change: build (no new warnings), the symbol check in code-map.md §7, then on a real knob:
 turn / tap / long press / swipe, sleep and wake, USB and Bluetooth.

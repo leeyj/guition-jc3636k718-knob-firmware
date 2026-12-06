@@ -74,10 +74,11 @@ Cautions:
 
 | | Size | Notes |
 |---|---|---|
-| Internal RAM | see serial `m` | Tight. The BLE stack takes ≈ 83 KB for as long as it runs |
+| Internal RAM | see serial `m` | Tight. Starting BLE took ≈ 83 KB of internal RAM on our unit (serial `m` before / after) |
 | DMA-capable internal RAM | small | LCD draw buffers: 24 lines × 2 (17 KB each). **Do not enlarge** — BLE start fails or USB serial dies |
 | PSRAM (octal) | 8 MB | LVGL pool (`lvgl_config/lv_conf.h`), RAM log 1 MB, Wi-Fi task stacks |
 | Flash | 16 MB | `knob/partitions.csv`: NVS 20 KB · one 6 MB app (no OTA) · `ffat` 9.9 MB (unused) · coredump 64 KB |
+| App size | 1.4.1: 1.30 MB of 6 MB | `KNOB_WIFI 0` release build. A Wi-Fi build was ≈ 0.65 MB bigger when we measured (1.2.11) |
 
 Serial `m` prints internal / DMA / PSRAM free and the lowest-ever internal free. When something odd happens
 (white or green screen, BLE will not start, USB serial vanishes), check the lowest internal / DMA free first.
