@@ -32,7 +32,7 @@ Wi-Fi build.
      --warnings default --output-dir build src/knob
    ```
    The Arduino15 folder is `%LOCALAPPDATA%\Arduino15` on Windows, `~/.arduino15` on Linux,
-   `~/Library/Arduino15` on macOS. Expected warning: one `-Wformat-truncation` (battery text) in `knob.ino` — harmless.
+   `~/Library/Arduino15` on macOS. With `--warnings default` the build prints no warnings for `knob/`.
 5. **Check the binary for paths and names** — nothing personal may show up:
    ```
    strings build/knob.ino.bin build/knob.ino.bootloader.bin | grep -i -E "users|home/|<your name>|<your wifi name>"
