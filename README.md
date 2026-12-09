@@ -18,11 +18,11 @@ media keys, a timer, a fidget toy, and a radial shortcut menu on your PC — wit
 
 **Scroll** — the knob as a mouse wheel (here: reading a webtoon).
 
-https://github.com/user-attachments/assets/90df2c05-7f40-46dc-93aa-4257633bb31d
+https://github.com/user-attachments/assets/4de1b80b-8c61-4770-8f6b-e713768c6225
 
 **Radial** — with the PC agent, a knob turn picks a shortcut from a radial menu (here: Excel).
 
-https://github.com/user-attachments/assets/61b5023d-73cf-4036-a18f-816baf54387e
+https://github.com/user-attachments/assets/e5d74abe-3f38-4837-a944-2560f5d6ea93
 
 **Just want to use it?** Follow **[INSTALL.md](INSTALL.md)** — a step-by-step guide (copy, paste, check) with the
 prebuilt files from [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest): backup, install,
