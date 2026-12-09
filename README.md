@@ -8,6 +8,10 @@ Arduino firmware for the **Guition JC3636K718** (1.8" round 360×360 LCD, rotary
 bottom LED ring, battery) that turns it into a USB / Bluetooth desk knob: PC volume, mouse-wheel scrolling,
 media keys, a timer, a fidget toy, and a radial shortcut menu on your PC — with a cat that keeps you company when idle.
 
+> **At a glance:** the release binaries are plain USB / Bluetooth — Wi-Fi off, no cloud, no OTA. Home Assistant users
+> can build with the optional Wi-Fi **HTTP mode**, which sends knob turns and taps to a URL such as an HA webhook
+> ([Optional: Wi-Fi](#optional-wi-fi-http-mode-now-playing)).
+
 <img src="docs/cat_face.png" width="240" alt="idle cat face">
 
 ### Demo
