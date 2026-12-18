@@ -93,6 +93,7 @@
 #include "USBHIDConsumerControl.h"
 #include "USBHID.h"
 #include "USBHIDVendor.h"
+#include "esp32-hal-tinyusb.h"   // usb_persist_restart
 #include <Preferences.h>
 #include "modes.h"
 // Bluetooth LE HID: Arduino core BLE (NimBLE). Consumer Control + wheel only
@@ -113,12 +114,13 @@
 // The per-pulse knob debug line ("[knob] pin ...") stays serial-only. 'l' = last 32 KB, 'L' = everything (slow)
 #define DLOG_BYTES (1024 * 1024)
 #define DLOG_TAIL (32 * 1024)
+static volatile bool usb_stop = false;            // rebooting to ROM download mode: nothing may touch USB any more
 class RingLog : public Print {
  public:
   void begin() { if (!buf) buf = (char *)heap_caps_malloc(DLOG_BYTES, MALLOC_CAP_SPIRAM); }
   size_t write(uint8_t c) override { return write(&c, 1); }
   size_t write(const uint8_t *p, size_t n) override {
-    Serial.write(p, n);
+    if (!usb_stop) Serial.write(p, n);
     if (!buf || !n) return n;
     char ts[12];
     int k = snprintf(ts, sizeof ts, "%8lu ", (unsigned long)millis());
@@ -147,7 +149,7 @@ class RingLog : public Print {
                   want < kept ? "  ('L' = all)" : "");
     bool skip = start != 0;                      // wrapped: start at the next whole line
     char tmp[256];
-    while (start < end) {
+    while (start < end && !usb_stop) {
       uint32_t m = end - start < sizeof tmp ? end - start : sizeof tmp;
       portENTER_CRITICAL(&mux);
       for (uint32_t i = 0; i < m; i++) tmp[i] = buf[(start + i) % DLOG_BYTES];
@@ -305,6 +307,35 @@ static void usb_event_cb(void *, esp_event_base_t base, int32_t id, void *) {
   if (base != ARDUINO_USB_EVENTS) return;
   if (id == ARDUINO_USB_SUSPEND_EVENT) usb_suspended = true;
   else if (id == ARDUINO_USB_RESUME_EVENT || id == ARDUINO_USB_STARTED_EVENT) usb_suspended = false;
+}
+
+// ---------- 1200 bps touch -> ROM download mode (tools/flash.ps1) ----------
+// The core's own handler reboots from inside the USB task: it stops the USB clock while the USB interrupt and
+// loop() (HID reports, alive reports, log) still use the peripheral. When USB was busy that ended in an interrupt
+// watchdog reset ("reset 5"): no download flag, the app simply started again and the first flash try failed.
+// So the core's reboot is switched off and done here in order: loop() parks, USB goes off the bus, its interrupt
+// is released, then reboot. If loop() hangs, the reboot still happens after FLASH_PARK_MS.
+// Side effect: the DTR/RTS reset sequence (closing a serial terminal could trigger it) no longer reboots either.
+#define FLASH_PARK_MS 1500
+extern "C" {
+  bool tud_disconnect(void);
+  void dcd_int_disable(uint8_t rhport);
+}
+static volatile bool loop_parked = false;
+static void flash_reboot_task(void *) {
+  for (int i = 0; i < FLASH_PARK_MS / 10 && !loop_parked; i++) delay(10);
+  delay(50);                                     // a log line another task was just writing
+  tud_disconnect();
+  delay(20);
+  dcd_int_disable(0);
+  usb_persist_restart(RESTART_BOOTLOADER);
+  esp_restart();                                 // only reached if the core refused
+}
+static void cdc_event_cb(void *, esp_event_base_t base, int32_t id, void *data) {
+  if (base != ARDUINO_USB_CDC_EVENTS || id != ARDUINO_USB_CDC_LINE_CODING_EVENT || usb_stop) return;
+  if (((arduino_usb_cdc_event_data_t *)data)->line_coding.bit_rate != 1200) return;
+  usb_stop = true;
+  if (xTaskCreate(flash_reboot_task, "flash", 4096, NULL, 5, NULL) != pdPASS) usb_persist_restart(RESTART_BOOTLOADER);
 }
 
 // Timer
@@ -1178,7 +1209,7 @@ static void bt_battery(int32_t mv, bool usb_power) {
 // Nothing is sent over USB while the PC is not holding the link (SendReport would block the UI) -> then over
 // BLE if the selected host is connected
 static bool usb_fake_off = false;                // test (serial 'u'): act as if USB were unplugged, to try the BLE path with a log
-static bool usb_live() { return (bool)USB && !usb_suspended && !usb_fake_off; }
+static bool usb_live() { return !usb_stop && (bool)USB && !usb_suspended && !usb_fake_off; }
 static bool hid_send(uint16_t key, int times = 1) {
   if (usb_live()) {
     for (int i = 0; i < times; i++) {
@@ -3105,6 +3136,8 @@ void setup() {
   AgentHID.setRxBufferSize(AGENT_REPORT_SIZE * 8);   // before begin() (begin only sets 256 when none is set)
   AgentHID.begin();
   USB.onEvent(usb_event_cb);
+  Serial.enableReboot(false);                    // cdc_event_cb does the 1200 bps reboot
+  Serial.onEvent(ARDUINO_USB_CDC_LINE_CODING_EVENT, cdc_event_cb);
   USB.productName("Desk Knob");
   USB.begin();
   Serial.begin(115200);
@@ -3191,6 +3224,10 @@ void setup() {
 }
 
 void loop() {
+  if (usb_stop) {                                // 1200 bps touch: stay away from USB, flash_reboot_task restarts the chip
+    loop_parked = true;
+    for (;;) delay(1000);
+  }
   static uint8_t log_r = 0;
   static uint32_t log_prev_t = 0;
   bool toy_now = !menu && cur_kind() == MODE_TOY;
