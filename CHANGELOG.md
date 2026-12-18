@@ -9,6 +9,31 @@ and were never published. Their changes are included in the next published versi
 
 ---
 
+## 1.4.2 — 2026-12-18
+
+### Firmware
+- **Fix: `tools/flash.ps1` sometimes failed on the first try** ("ROM download port did not appear"), and running it
+  again worked. On the 1200 bps "touch" the ESP32 core reboots from inside its USB task: it stops the USB clock while
+  the rest of the firmware may still be sending. When that collided, the chip ended in an interrupt watchdog reset and
+  simply started the firmware again instead of download mode. Now the main loop stops first, USB leaves the bus and
+  its interrupt is released, and only then the knob reboots. If the main loop hangs, the reboot still happens after 1.5 s.
+- Tested by entering download mode again and again **while turning the knob**: 5 of 6 worked before, 20 of 20 after
+  (my own build with the same change; this release was checked without turning).
+- The DTR/RTS reset sequence no longer reboots the knob (sent it 3 times: the knob kept running), so closing a serial
+  monitor does not leave it stuck in download mode any more.
+- **Updating to 1.4.2 still runs the old code once**, so the first try can fail one last time: just run it again.
+- Nothing else changes: same Bluetooth descriptor and settings — update with `knob-1.4.2-app.bin`, no re-pairing.
+
+**한국어 요약:** 고침: `tools/flash.ps1` 첫 시도가 가끔 실패하던 것 ("ROM download port did not appear", 다시 하면 됨).
+1200 bps 신호를 받으면 ESP32 코어가 USB 를 쓰는 중에도 USB 클럭부터 꺼서, 부딪히면 워치독 리셋으로 끝나 다운로드
+모드 대신 펌웨어가 다시 켜졌음. 이제 메인 루프를 먼저 멈추고 USB 를 정리한 뒤 재부팅 (루프가 멈춰 있어도 1.5초 뒤
+재부팅). 노브를 돌리면서 다운로드 모드에 반복해 들어가는 시험: 고치기 전 6번 중 5번, 고친 뒤 20번 중 20번 성공
+(같은 수정을 넣은 개인 빌드로 잼, 이 릴리스 bin 은 돌리지 않고 확인). 시리얼 창을 닫을 때의 DTR/RTS 순서로는 더 재부팅하지 않음 (3번 보내 확인).
+**1.4.2 로 올리는 이번 한 번은 아직 옛 코드가 돌아서** 첫 시도가 실패할 수 있음 → 한 번 더. app.bin 으로 업데이트,
+다시 묶기 필요 없음.
+
+---
+
 ## 1.4.1 — 2026-12-06
 
 ### Firmware

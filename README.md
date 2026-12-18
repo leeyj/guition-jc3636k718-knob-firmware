@@ -283,7 +283,8 @@ Tested in 1.2.1: the stock image written back over the whole flash, then this st
 `knob-<version>-full.bin` is these three files merged into one image for `0x0`.
 
 **4. Later updates — no buttons needed.** The script sends a 1200-baud "touch" to the running firmware, which
-reboots into download mode, then writes only the app:
+reboots into download mode, then writes only the app (firmware 1.4.1 and older: if it says the ROM port did not
+appear, run it again):
 
 ```
 powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
@@ -320,6 +321,8 @@ Full history with details and upgrade notes: [CHANGELOG.md](CHANGELOG.md).
   Windows popup menu), Chrome tab switches are no longer missed, the selected slot is a lighter wedge + thicker arc
   with **colours you pick** (`sel_arc_color` / `sel_fill_color`), and `build_exe.bat` no longer deletes your
   `config.json` when rebuilding.
+- **1.4.2** — **update fix**: `tools/flash.ps1` sometimes failed on the first try because the knob restarted instead of
+  entering download mode. Update with the app.bin, no re-pairing.
 - **1.4.1** — **pairing fix**: another paired computer that kept reconnecting could hold the knob during the pairing
   window, so the new device never listed it. Now every other host is dropped. Update with the app.bin, no re-pairing.
 - **1.4.0** — **optional now playing**: with a build that turns it on, the idle screen shows the album cover, title and
