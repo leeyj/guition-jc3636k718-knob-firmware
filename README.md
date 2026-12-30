@@ -28,6 +28,9 @@ https://github.com/user-attachments/assets/e5d74abe-3f38-4837-a944-2560f5d6ea93
 prebuilt files from [Releases](https://github.com/leeyj/guition-jc3636k718-knob-firmware/releases/latest): backup, install,
 update and restore. No Arduino IDE needed. The Build / Flash sections below are for building it yourself.
 
+**Want it to work your way?** Fork it and tell an AI coding tool what you want — the repo carries the notes the AI needs.
+See [Make it yours](#make-it-yours).
+
 > **Not for the Waveshare ESP32-S3-Knob-Touch-LCD-1.8.** The two knobs look alike, but they are different boards:
 > other pins, and the Waveshare one has a second chip (ESP32-U4WDH). Its demo and schematic give a black screen
 > on the JC3636K718. This repo was called `waveshare-knob-s3-firmware` until 1.1.0, when I still thought I had the
@@ -303,9 +306,37 @@ Settings (mode, Bluetooth pairings) live in NVS and survive updates.
 `knob/face_cat.c` (360×360 RGB565). The eyes are drawn by the firmware (`cat_eye` in `knob.ino`) so they can blink.
 Make it your own cat.
 
-## For developers
+## Make it yours
 
-Changing the firmware (by hand or with an AI tool)? Start here:
+This repo is meant as a **base**: small, plain and safe by default. Personal ideas belong in your own fork, and you
+do not have to know the code to start one. This firmware was itself written together with an AI coding tool, and the
+notes that tool needs are in the repo: [AGENTS.md](AGENTS.md) (rules, checks) and
+[docs/code-map.md](docs/code-map.md) (where things are, known traps).
+
+1. **[Fork this repo](https://github.com/leeyj/guition-jc3636k718-knob-firmware/fork)** and clone your fork.
+2. Install the build tools ([What you need](#what-you-need)); the AI can help with that too. Open the folder in an AI coding tool (Claude Code, Codex, Cursor, …) and say what you want in your own words:
+
+   ```
+   Read AGENTS.md and docs/code-map.md first.
+   I want the cat to appear after 1 minute, and the timer to start at 25 minutes.
+   Tell me what you will change, then edit it and build it.
+   ```
+
+3. [Flash](#flash) it and try it on the real knob: a build that compiles can still behave wrongly. Back up the stock
+   firmware before the first flash; that backup is your way back.
+
+### Forks by other people
+
+| Fork | What it adds |
+|---|---|
+| [javara999](https://github.com/javara999/guition-jc3636k718-knob-firmware) | Experimental USB audio out through the 3.5 mm jack, PC volume shown on the knob, automatic Scroll on chosen sites, mode change animations |
+| [Lewinus777 (`hong-custom`)](https://github.com/Lewinus777/guition-jc3636k718-knob-firmware/tree/hong-custom) | The PC radial menu drawn on the knob screen, rim glow, scrolling a pinned window, automatic Scroll and animations built on javara999's ideas |
+
+One fork picked up ideas from the other, which is exactly the point. Each is maintained by its author and I have not tested them;
+their safety choices can differ from [the ones here](#safety-choices), so read their notes and ask questions there.
+Made your own? Open an issue with a link and I will add it.
+
+### Where to look in the code
 
 - [docs/code-map.md](docs/code-map.md) — where things are in `knob.ino`, safety rules, NVS keys, the vendor HID
   protocol, a full add-a-mode checklist, and the traps we already fell into

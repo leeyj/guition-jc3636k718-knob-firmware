@@ -27,6 +27,9 @@ https://github.com/user-attachments/assets/e5d74abe-3f38-4837-a944-2560f5d6ea93
 미리 빌드한 파일로 백업·설치·업데이트·되돌리기를 복사·붙여넣기만으로 합니다. Arduino IDE 는 필요 없습니다.
 아래 빌드·굽기 절은 직접 빌드할 때만 보면 됩니다.
 
+**내 방식대로 바꾸고 싶다면?** 포크한 뒤 AI 코딩 도구에 원하는 것을 말하세요. AI 가 읽을 안내서가 저장소에 들어 있습니다.
+→ [내 것으로 만들기](#내-것으로-만들기)
+
 > **Waveshare ESP32-S3-Knob-Touch-LCD-1.8 용이 아닙니다.** 두 노브는 겉모습이 비슷하지만 다른 보드입니다.
 > 핀이 다르고, Waveshare 쪽에는 두 번째 칩(ESP32-U4WDH)이 있습니다. Waveshare 예제·회로도대로 구우면 JC3636K718 에서는
 > 화면이 까맣습니다. 이 저장소는 1.1.0 까지 `waveshare-knob-s3-firmware` 였습니다 — 제 보드를 Waveshare 판으로 잘못 알았습니다.
@@ -289,9 +292,36 @@ powershell -File tools\flash.ps1 -Mac aa:bb:cc:dd:ee:ff
 `knob/face_cat.c` (360×360 RGB565) 를 만듭니다. 눈은 깜빡여야 해서 펌웨어가 직접 그립니다 (`knob.ino` 의 `cat_eye`).
 자기 고양이로 바꿔 보세요.
 
-## 고치려는 분께
+## 내 것으로 만들기
 
-펌웨어를 고치려면 (직접이든 AI 도구로든) 여기부터 보세요:
+이 저장소는 **바탕**입니다. 기본은 작고 단순하고 안전하게 두고, 개성은 각자의 포크에서 펼치면 됩니다. 코드를 몰라도
+시작할 수 있습니다. 이 펌웨어도 AI 코딩 도구와 함께 만들었고, 그 도구가 읽을 안내서가 저장소에 있습니다:
+[AGENTS.md](AGENTS.md) (지킬 규칙·확인할 것), [docs/code-map.md](docs/code-map.md) (코드 지도·이미 밟은 함정).
+
+1. **[이 저장소를 포크](https://github.com/leeyj/guition-jc3636k718-knob-firmware/fork)** 하고 내 포크를 내려받습니다 (clone).
+2. 빌드 [준비물](#준비물)을 설치합니다 (이것도 AI 에게 도와 달라고 하면 됩니다). AI 코딩 도구(Claude Code, Codex, Cursor 등)로 폴더를 열고, 원하는 것을 평소 말로 적습니다:
+
+   ```
+   먼저 AGENTS.md 와 docs/code-map.md 를 읽어 줘.
+   고양이는 1분 뒤에 나오고, 타이머는 25분부터 시작하게 하고 싶어.
+   무엇을 바꿀지 먼저 알려 주고, 고친 다음 빌드까지 해 줘.
+   ```
+
+3. [굽고](#굽기) 실제 다이얼에서 써 봅니다. 빌드가 되어도 동작은 틀릴 수 있습니다. 처음 굽기 전에는 기본 펌웨어를
+   꼭 백업하세요. 그 백업이 되돌아갈 길입니다.
+
+### 다른 분들의 포크
+
+| 포크 | 더한 것 |
+|---|---|
+| [javara999](https://github.com/javara999/guition-jc3636k718-knob-firmware) | 3.5mm 단자로 USB 오디오 출력 (실험), PC 음량을 다이얼에 표시, 등록한 사이트에서 자동 Scroll, 모드 전환 애니메이션 |
+| [Lewinus777 (`hong-custom`)](https://github.com/Lewinus777/guition-jc3636k718-knob-firmware/tree/hong-custom) | PC 의 Radial 메뉴를 다이얼 화면에 표시, 테두리 빛, 고정한 창 스크롤, javara999 님의 아이디어를 이은 자동 Scroll·애니메이션 |
+
+한 포크의 아이디어를 다른 포크가 이어받았습니다. 바라던 모습입니다. 각 포크는 만든 분이 관리하며 저는 시험해 보지 않았습니다.
+안전 기준이 [이곳](#안전-선택)과 다를 수 있으니 그쪽 설명을 읽고, 질문도 그쪽에 남겨 주세요.
+직접 만드셨다면 이슈에 링크를 남겨 주세요. 여기에 더하겠습니다.
+
+### 코드에서 볼 곳
 
 - [docs/code-map.md](docs/code-map.md) (영어) — `knob.ino` 지도, 지킬 안전 규칙, NVS 키, 벤더 HID 규격,
   모드 추가 체크리스트 전체, 이미 밟은 함정
