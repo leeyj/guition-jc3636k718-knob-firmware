@@ -19,7 +19,7 @@ line numbers drift. `grep -n "^// ----------" knob/knob.ino` lists the sections.
 | `knob/font_*.c` | fonts converted with `lv_font_conv` |
 | `knob/secrets.example.h` | template for `secrets.h` (Wi-Fi only; `secrets.h` is git-ignored) |
 | `lvgl_config/lv_conf.h` | LVGL settings — copied **next to** the `lvgl` library folder, not used from the repo |
-| `pc_agent/` | Windows agent for Radial mode (Python), see its README |
+| `pc_agent/` | Windows agent for Radial mode (Python) — see §11 and its README |
 | `tools/flash.ps1`, `tools/screenshot.py` | flashing helper, serial screenshot |
 
 ## 2. `knob.ino` sections (top to bottom)
@@ -48,7 +48,7 @@ line numbers drift. `grep -n "^// ----------" knob/knob.ino` lists the sections.
 | Power | `bat_poll`, `power_loop`, `deep_sleep_now`, `WAKE_PINS`, `HOLD_PINS` | dim 30 s / sleep 3 min on battery; serial commands are read here |
 | UI | `ui_build` | builds all widgets once |
 | Settings channel | `settings_handle`, `settings_load`, `settings_reply`, `set_check_order` | PC → knob: order / hidden / Scroll direction / colours |
-| `setup()`, `loop()` | | boot order matters (see §7); `loop()` = knob branch per mode, vendor HID out reports |
+| `setup()`, `loop()` | | boot order matters (see §8); `loop()` = knob branch per mode, vendor HID out reports |
 
 ## 3. Where code runs
 
@@ -95,8 +95,25 @@ Knob → PC (input): `byte0 kind · byte1 delta (int8) · byte2 seq · byte3 for
 
 PC → knob (output): `byte0 1` = "agent alive" (kept for `AGENT_ALIVE_MS`, 3 s), `2` = read settings, `3` = write
 settings (magic `KS`, format version, checksum — `settings_handle` checks every field and keeps the old values on
-any error). Output reports can **never** carry keys or actions. Kinds 4 / 5 in the knob→PC direction were once
-planned for cover data; they are not received.
+any error). Output reports can **never** carry keys or actions. Output byte0 `4` (track text) and `5` (cover piece)
+are reserved for a possible now-playing source and not handled yet. The two directions are numbered separately:
+**knob → PC** 4 and 5 are in use (table above).
+
+**A new output kind must be accepted in two places**, or it is lost:
+
+- USB, in `loop()`: the bytes arrive as a queue without report borders. A first byte that is not 1 / 2 / 3 counts as
+  "out of step" and the **whole queue is dropped** (log `[set] usb out out of step`).
+- BLE, in `bt_gatt_access`: only kinds 2 and 3 are copied for `loop()`; any other kind only counts as "agent alive".
+
+**Numbers in use.** Public forks already use some numbers that this repo does not. Avoid them if you want to combine
+code later; for something new, start at 64:
+
+| | This repo | Public forks |
+|---|---|---|
+| knob → PC, byte0 | 1–5 | 6–11 |
+| PC → knob, byte0 | 1–3 (4, 5 reserved) | 7 |
+| "agent alive" report, other bytes | ignored | 2–5 |
+| settings body | up to byte 57, checksum 62 | 58, 59 |
 
 Changing the report **size** changes the HID descriptor → every PC must remove and re-pair the knob. Adding a
 new kind number does not.
@@ -107,9 +124,9 @@ new kind number does not.
    ring colours.
 2. `knob.ino`: `mode_color` (then `led_tick` follows it), `apply_mode` (icon, label, which buttons show), `tap_cb`,
    the knob branch in `loop()`.
-3. **Fall-through traps — unhandled kinds behave like Scroll in three places:** the `loop()` knob branch ends in
-   `scroll_send`; `tap_cb` ends in the Scroll double-tap logic; `apply_mode` shows the Scroll label and icon. Handle the
-   new kind explicitly in all three.
+3. **Fall-through traps — unhandled kinds behave like Scroll in four places:** the `loop()` knob branch ends in
+   `scroll_send`; `tap_cb` ends in the Scroll double-tap logic; `apply_mode` shows the Scroll label and icon;
+   `mode_color` returns the Scroll colour. Handle the new kind explicitly in all four.
 3a. On a knob that already has a stored order the new mode starts hidden (§4) — tick it in the agent's Knob window.
 4. The mode list fits 6 items at normal spacing, 7 packed (`menu_open`). An 8th needs layout work.
 5. `pc_agent/hid_log.py` `MODE_NAMES`, or the agent's Knob window shows "Mode N".
@@ -123,8 +140,10 @@ new kind number does not.
 Keep these if you fork — they are why the device is safe to leave plugged into a work PC.
 
 1. **PC input only from a hand action.** `hid_send` / `scroll_send` / `agent_send` are called only from the knob
-   branch of `loop()`, `tap_cb`, and swipe handlers. Network data and PC output reports only change the screen or the
-   settings listed in §5.
+   branch of `loop()`, `tap_cb`, the mute button (`mute_cb`) and the swipe handlers. Network data and PC output reports
+   only change the screen or the settings listed in §5 (hiding the current mode also moves the knob to another mode).
+   If your fork needs more: a PC report may change what is shown or the mode, and an `agent_send` without a hand action is
+   acceptable only if the agent never answers it with keys or wheel. Write such changes down in your notes.
 2. **No keyboard HID.** The mouse sends wheel / pan only (X, Y, buttons always 0). Shortcuts belong in the PC agent.
 3. **Modes are defined in the firmware only.** Nothing downloads a mode list or actions.
 4. **No listening ports, no OTA.** Only outgoing connections, and only in `KNOB_WIFI 1` builds.
@@ -187,3 +206,27 @@ Serial commands: [README → Serial commands](../README.md#serial-commands).
   full-screen view needs the same, or touches go through to the mode screen below.
 - Redrawing the whole screen goes through the small DMA draw buffers in many slices; the cat redraws at most every
   `FACE_FRAME_MS` (80 ms). Expect a low frame rate for full-screen animation.
+
+## 11. PC agent (`pc_agent/`)
+
+Python 3.12, Windows only. How to run it and what `config.json` holds: [its README](../pc_agent/README.md). Each file
+starts with a docstring that says what it does; the ones you need first:
+
+| File | What |
+|---|---|
+| `agent.py` | puts the parts together, message loop (`main.py` = entry point of the exe) |
+| `dial.py` | reads the knob in a thread, sends "agent alive", turns events into `Menu` calls |
+| `menu.py` | the menu's state machine — all menu state lives here |
+| `actions.py` | sends keys (`SendInput`); keys come only from `config.json` |
+| `autoswitch.py` | picks the set from the foreground window |
+| `overlay.py`, `draw.py` | the window that never takes focus, and the picture in it |
+| `cfgcheck.py` | checks `config.json`, shared by the agent and the settings window |
+| `config_editor.py`, `editor/` | settings window (HTML / JS), including the **Knob** button |
+| `hid_log.py` | report format and settings channel; run alone, it prints knob events and sends no keys |
+
+- **Same numbers on both sides:** event kinds, `SET_*` values, body offsets and mode kinds are in `knob/modes.h` and
+  again in `hid_log.py` and `dial.py` (`EV_*`). Nothing checks this at build time: change both.
+- **The HID reader thread only queues events.** The menu and all key sending run on the window thread.
+- **UI text** goes in `lang/en.json` **and** `lang/ko.json` with the same keys (a missing key falls back to English).
+- A new config field needs `cfgcheck.py`, the settings window and both `config*.json.sample` files.
+- Never commit your own `config.json`, `usage_log.csv` or `agent.log` (git-ignored).

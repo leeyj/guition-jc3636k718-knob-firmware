@@ -10,7 +10,6 @@ window's messages and the message loop.
 Run:  python agent.py   (or t0_mouse.py = without the dial -- both register the same hotkey). Ctrl+C to quit.
 Log:  usage_log.csv -- dial actions are logged as 'open/dial', 'run/dial', ...
 The knob only sends turn/tap events; which keys get sent is decided here (config.json) only.
-Self test: python selftest.py (before / after changing the menu logic).
 """
 import ctypes as C
 import os
